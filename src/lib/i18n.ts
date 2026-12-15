@@ -1,0 +1,111 @@
+import type { GardenZone, GrowthStage, LocaleMode, MemoryKind, Season } from '../types';
+
+export interface BilingualPair {
+  en: string;
+  zh: string;
+}
+
+export function pickText(pair: BilingualPair, locale: LocaleMode, sep = ' · '): string {
+  if (locale === 'en') return pair.en;
+  if (locale === 'zh') return pair.zh;
+  if (!pair.zh) return pair.en;
+  if (!pair.en) return pair.zh;
+  if (pair.en === pair.zh) return pair.en;
+  return `${pair.zh}${sep}${pair.en}`;
+}
+
+export const SEASON_LABELS: Record<Season, BilingualPair> = {
+  spring: { en: 'Spring', zh: '春' },
+  summer: { en: 'Summer', zh: '夏' },
+  autumn: { en: 'Autumn', zh: '秋' },
+  winter: { en: 'Winter', zh: '冬' },
+};
+
+export const STAGE_LABELS: Record<GrowthStage, BilingualPair> = {
+  0: { en: 'Sprout', zh: '新芽' },
+  1: { en: 'Seedling', zh: '幼苗' },
+  2: { en: 'Blooming', zh: '绽放' },
+  3: { en: 'Mature', zh: '繁茂' },
+  4: { en: 'Evergreen', zh: '常青' },
+};
+
+export const KIND_LABELS: Record<MemoryKind, BilingualPair> = {
+  photo: { en: 'Photo · Shrub', zh: '照片 · 花灌木' },
+  voice: { en: 'Voice · Reeds', zh: '语音 · 风铃草' },
+  note: { en: 'Note · Herb', zh: '手记 · 香草牌' },
+  milestone: { en: 'Milestone · Tree', zh: '里程碑 · 大树' },
+};
+
+export const ZONE_LABELS: Record<GardenZone, BilingualPair> = {
+  path: { en: 'Stone Path', zh: '石径' },
+  bed: { en: 'Garden Bed', zh: '花床' },
+  grove: { en: 'Milestone Grove', zh: '纪念林' },
+  pond: { en: 'Pond Edge', zh: '池畔' },
+};
+
+export const UI_COPY = {
+  appTitle: { en: 'Memory Garden', zh: '记忆花园' },
+  tagline: {
+    en: 'Photos sit in a camera roll. Memories should grow somewhere.',
+    zh: '照片静躺在相册里，而记忆应当在某处生长。',
+  },
+  plantMemory: { en: 'Plant a Memory', zh: '种下记忆' },
+  today: { en: 'Today', zh: '今日' },
+  dusk: { en: 'Dusk', zh: '暮色' },
+  daylight: { en: 'Daylight', zh: '日光' },
+  anniversaryBloom: { en: 'Anniversary Bloom', zh: '周年盛放' },
+  plantedOn: { en: 'Planted', zh: '种于' },
+  growthStage: { en: 'Growth', zh: '生长阶段' },
+  location: { en: 'Place', zh: '位置' },
+  wateringsCount: { en: 'Waterings', zh: '浇水记录' },
+  waterPlaceholder: {
+    en: 'Add a note to nurture this memory…',
+    zh: '添一句新感悟，为这段记忆浇水……',
+  },
+  waterSubmit: { en: 'Water', zh: '浇水' },
+  wateredToast: { en: 'Watered — growth nurtured', zh: '已浇水，记忆更茁壮' },
+  demoVoiceBadge: {
+    en: 'Demo voice transcript (synthetic — record your own when planting)',
+    zh: '示例语音文字稿（虚构示例——种下新记忆时可真实录音）',
+  },
+  transcriptOnlyBadge: {
+    en: 'Voice note transcript (no audio clip attached)',
+    zh: '语音文字稿（未附音频）',
+  },
+  plantedBy: { en: 'Planted by', zh: '记录人' },
+  occupiedSpot: { en: '(occupied)', zh: '（已有植物）' },
+  micUnavailable: {
+    en: 'Microphone recording is unavailable in this browser; upload an audio file instead.',
+    zh: '当前浏览器不支持录音，可改为上传音频文件。',
+  },
+  micDenied: {
+    en: 'Microphone permission denied; you can still upload audio or add a transcript.',
+    zh: '未获得麦克风权限，仍可上传音频或填写文字稿。',
+  },
+  demoFooter: {
+    en: 'Synthetic Demo Garden · Maple Creek Fictional Family (local-only, no real people or cloud uploads)',
+    zh: '虚构示例花园 · 枫溪示范家庭（仅本地运行，不含真实人物或云端上传）',
+  },
+  resetDemo: { en: 'Reset Demo', zh: '重置示例' },
+  tapHint: {
+    en: 'Tap any plant to revisit · Click an empty stone ring to plant there',
+    zh: '点击植物重温记忆 · 点击空石环直接栽种',
+  },
+  close: { en: 'Close', zh: '关闭' },
+  plantSubmit: { en: 'Plant Sprout', zh: '种下新芽' },
+  cancel: { en: 'Cancel', zh: '取消' },
+  kindLabel: { en: 'Memory Kind', zh: '记忆类型' },
+  titleEnLabel: { en: 'Title (English)', zh: '英文标题' },
+  titleCnLabel: { en: 'Title (Chinese)', zh: '中文标题' },
+  bodyEnLabel: { en: 'Story / Note (English)', zh: '英文记忆正文' },
+  bodyCnLabel: { en: 'Story / Note (Chinese)', zh: '中文记忆正文' },
+  anchorLabel: { en: 'Choose a Spot in the Garden', zh: '选择花园里的位置' },
+  photoUploadLabel: { en: 'Photo (stored locally)', zh: '上传照片（仅存本地）' },
+  voiceRecordLabel: { en: 'Voice Memo (record or upload)', zh: '语音备忘（录音或上传）' },
+  startRecording: { en: 'Record Voice', zh: '开始录音' },
+  stopRecording: { en: 'Stop Recording', zh: '停止录音' },
+  recordingNow: { en: 'Recording…', zh: '录音中……' },
+  voiceReady: { en: 'Voice memo attached', zh: '已附上语音' },
+  transcriptLabel: { en: 'Transcript / Summary (optional)', zh: '语音文字稿（可选）' },
+  authorLabel: { en: 'Who planted this? (optional)', zh: '种植人（可选）' },
+} as const;

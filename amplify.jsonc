@@ -1,0 +1,38 @@
+// Memory Garden — AWS Amplify (Gen 3) configuration.
+// Verified against the official configuration reference on 2026-12-15:
+// https://docs.aws.amazon.com/amplify/latest/userguide/yml-specification-syntax.html
+//
+// Notes:
+// - `aws amplifygen3 local init` / `local backend add` REWRITE this file and
+//   drop comments plus top-level keys such as `spa_fallback`. If you run
+//   either, re-add `spa_fallback` afterwards (see docs/deploy-runbook.md).
+// - Integrations (S3, Bedrock) are NOT declared here; connect them with
+//   `aws amplifygen3 integration connect` after the app exists.
+// - Environment variables are NOT declared here; manage them with
+//   `aws amplifygen3 var set`. Amplify itself sets AMPLIFY_BACKEND_URL and
+//   AMPLIFY_BACKEND_PUBLISHABLE_KEY for builds and `local run`.
+// - Basic plan limits: maxBackendCapacityUnits 1, backupRetentionDays 1.
+//   Values above the plan limit fail the deployment, so keep these at 1
+//   unless the plan is upgraded.
+{
+  "name": "memory-garden",
+  "spa_fallback": "/index.html",
+  "deploy": {
+    "install": "npm ci",
+    "build": "npm run build",
+    "output_directory": "dist"
+  },
+  "backend": {
+    "database": {
+      "maxBackendCapacityUnits": 1,
+      "backupRetentionDays": 1
+    },
+    "auth": {
+      "emailAndPassword": { "enabled": true }
+    }
+  },
+  "env": {
+    "production": {},
+    "preview": {}
+  }
+}
