@@ -3,7 +3,9 @@ import type { Season } from '../types';
 import { GARDEN_ANCHORS, isInsidePond } from './garden';
 import {
   buildBrokenCanopyPlan,
+  buildSkyWashPlan,
   buildWatercolorCloudWashPlan,
+  buildWinterSnowDriftPlan,
   generatePaperSubstrateField,
   getGardenDecorationLayout,
   getSceneMetrics,
@@ -679,6 +681,40 @@ describe('watercolor canopy & cloud wash plans', () => {
     }
   });
 
+  it('builds visibly fuller canopies that cover branch forks with denser overlapping clusters and smaller bounded sky holes', () => {
+    const cx = 240;
+    const cy = 180;
+    const r = 48;
+    const heroPlan = buildBrokenCanopyPlan(cx, cy, r, 4, 1215);
+    const crownDiskArea = Math.PI * r * r;
+
+    // Fuller multi-cluster density well above the Day 2.7 sparse 8-cluster hollow ring baseline
+    expect(heroPlan.clusters.length).toBeGreaterThanOrEqual(11);
+    expect(heroPlan.clusters.length).toBeLessThanOrEqual(18);
+    const totalClusterArea = heroPlan.clusters.reduce((acc, c) => acc + Math.PI * c.rx * c.ry, 0);
+    expect(totalClusterArea / crownDiskArea).toBeGreaterThanOrEqual(2.3);
+
+    // Core/lower-center clusters overlap the trunk-and-branch fork zone so branches emerge from foliage
+    const forkCoveringClusters = heroPlan.clusters.filter(
+      (c) => Math.abs(c.x - cx) <= r * 0.52 && c.y >= cy - r * 0.15 && c.y <= cy + r * 0.55,
+    );
+    expect(forkCoveringClusters.length).toBeGreaterThanOrEqual(3);
+
+    // Broken irregular silhouette preserved (never a uniform round lollipop)
+    const radii = heroPlan.clusters.map((c) => c.rx);
+    expect(Math.max(...radii) / Math.min(...radii)).toBeGreaterThan(1.55);
+
+    // Sky holes stay present for watercolor negative space, but fewer and smaller than sparse baseline
+    expect(heroPlan.skyHoles.length).toBeGreaterThanOrEqual(2);
+    expect(heroPlan.skyHoles.length).toBeLessThanOrEqual(3);
+    const totalHoleArea = heroPlan.skyHoles.reduce((acc, h) => acc + Math.PI * h.rx * h.ry, 0);
+    expect(totalHoleArea / crownDiskArea).toBeLessThan(0.05);
+    for (const hole of heroPlan.skyHoles) {
+      expect(hole.rx).toBeLessThanOrEqual(r * 0.12);
+      expect(hole.ry).toBeLessThanOrEqual(r * 0.095);
+    }
+  });
+
   it('builds clouds as graded horizontal watercolor washes with reserved paper-white tops above shadow bases', () => {
     const layout = getGardenDecorationLayout();
     const cloud = layout.clouds[0];
@@ -696,5 +732,152 @@ describe('watercolor canopy & cloud wash plans', () => {
     const avgShadowY =
       plan.shadowBands.reduce((acc, b) => acc + b.y, 0) / plan.shadowBands.length;
     expect(avgTopY).toBeLessThan(avgShadowY);
+  });
+});
+
+describe('buildSkyWashPlan', () => {
+  it('generates seeded-deterministic irregular sky washes with partial horizontal extents, torn wavy edges, diagonal blooms, and clumped granulation', () => {
+    const planA = buildSkyWashPlan(1080, 250, 'spring', false);
+    const planB = buildSkyWashPlan(1080, 250, 'spring', false);
+    const winterPlan = buildSkyWashPlan(1080, 250, 'winter', false);
+    expect(planA).toEqual(planB);
+    expect(planA).not.toEqual(winterPlan);
+
+    // Enough overlapping washes to read richly without blowing up render cost
+    expect(planA.bands.length).toBeGreaterThanOrEqual(6);
+    expect(planA.bands.length).toBeLessThanOrEqual(12);
+
+    // Bands must NOT be uniform full-width edge-to-edge stripes: horizontal starts, ends, and spans must vary
+    const starts = planA.bands.map((b) => b.x0);
+    const ends = planA.bands.map((b) => b.x1);
+    const spans = planA.bands.map((b) => b.x1 - b.x0);
+    expect(Math.max(...starts) - Math.min(...starts)).toBeGreaterThan(1080 * 0.35);
+    expect(Math.max(...ends) - Math.min(...ends)).toBeGreaterThan(1080 * 0.35);
+    const fullWidthCount = spans.filter((s) => s >= 1080 * 0.92).length;
+    expect(fullWidthCount).toBe(0);
+
+    // Band heights (thickness) and alphas vary substantially beyond uniform stripes
+    const thicknesses = planA.bands.map((b) => b.thickness);
+    const alphas = planA.bands.map((b) => b.alpha);
+    expect(Math.max(...thicknesses) / Math.min(...thicknesses)).toBeGreaterThan(1.85);
+    expect(Math.max(...alphas) / Math.min(...alphas)).toBeGreaterThan(1.65);
+
+    // Every band fades smoothly at ends and has wavy/torn upper & lower contours (no straight ruler lines)
+    for (const band of planA.bands) {
+      expect(band.fadeStart).toBeGreaterThanOrEqual(0.1);
+      expect(band.fadeEnd).toBeGreaterThanOrEqual(0.1);
+      expect(band.upperEdge.length).toBeGreaterThanOrEqual(10);
+      expect(band.lowerEdge.length).toBe(band.upperEdge.length);
+
+      // Measure deviation of upperEdge points from a straight line connecting its endpoints
+      const first = band.upperEdge[0];
+      const last = band.upperEdge[band.upperEdge.length - 1];
+      let maxDev = 0;
+      for (const pt of band.upperEdge) {
+        const u = (pt.x - first.x) / Math.max(1, last.x - first.x);
+        const lineY = first.y + (last.y - first.y) * u;
+        maxDev = Math.max(maxDev, Math.abs(pt.y - lineY));
+      }
+      expect(maxDev).toBeGreaterThan(band.thickness * 0.22);
+
+      // Local thickness varies along the band (pinched/swollen torn edges, not constant-height ribbon)
+      const localHeights = band.upperEdge.map((uPt, idx) => band.lowerEdge[idx].y - uPt.y);
+      expect(Math.max(...localHeights) / Math.max(0.5, Math.min(...localHeights))).toBeGreaterThan(1.55);
+    }
+
+    // Soft diagonal wet-on-wet blooms (genuinely tilted, not horizontal) and clumped granulation pockets
+    expect(planA.diagonalBlooms.length).toBeGreaterThanOrEqual(3);
+    expect(planA.diagonalBlooms.length).toBeLessThanOrEqual(7);
+    for (const bloom of planA.diagonalBlooms) {
+      expect(Math.abs(bloom.angle)).toBeGreaterThanOrEqual(0.16);
+      expect(bloom.rx).toBeGreaterThan(24);
+      expect(bloom.ry).toBeGreaterThan(12);
+    }
+
+    expect(planA.granulationClumps.length).toBeGreaterThanOrEqual(4);
+    expect(planA.granulationClumps.length).toBeLessThanOrEqual(9);
+  });
+});
+
+describe('buildWinterSnowDriftPlan', () => {
+  it('generates seeded-deterministic asymmetric wind-swept merged snow drifts with high shape variance and no round pillows', () => {
+    const bedPlanA = buildWinterSnowDriftPlan('bed', { x: 0, y: 0, width: 220, height: 90 }, 4101);
+    const bedPlanB = buildWinterSnowDriftPlan('bed', { x: 0, y: 0, width: 220, height: 90 }, 4101);
+    const bedPlanOther = buildWinterSnowDriftPlan('bed', { x: 0, y: 0, width: 220, height: 90 }, 4319);
+    expect(bedPlanA).toEqual(bedPlanB);
+    expect(bedPlanA).not.toEqual(bedPlanOther);
+
+    const treelinePlan = buildWinterSnowDriftPlan('treeline', { x: 0, y: 220, width: 1080, height: 42 }, 2801);
+    const groundPlan = buildWinterSnowDriftPlan('ground', { x: 0, y: 260, width: 1080, height: 340 }, 2400);
+    const crownPlan = buildWinterSnowDriftPlan('crown', { x: 240, y: 150, width: 110, height: 48 }, 1215);
+    const fencePlan = buildWinterSnowDriftPlan('fence', { x: 100, y: 280, width: 240, height: 26 }, 3301);
+
+    // Fewer, larger merged drift lines instead of dozens of repeated small pillows
+    expect(bedPlanA.drifts.length).toBeGreaterThanOrEqual(2);
+    expect(bedPlanA.drifts.length).toBeLessThanOrEqual(4);
+    expect(treelinePlan.drifts.length).toBeGreaterThanOrEqual(3);
+    expect(treelinePlan.drifts.length).toBeLessThanOrEqual(7);
+    expect(crownPlan.drifts.length).toBeGreaterThanOrEqual(2);
+    expect(crownPlan.drifts.length).toBeLessThanOrEqual(4);
+    expect(fencePlan.drifts.length).toBeGreaterThanOrEqual(1);
+    expect(fencePlan.drifts.length).toBeLessThanOrEqual(3);
+
+    const allDrifts = [
+      ...bedPlanA.drifts,
+      ...treelinePlan.drifts,
+      ...groundPlan.drifts,
+      ...crownPlan.drifts,
+      ...fencePlan.drifts,
+    ];
+
+    // No near-circular pillows anywhere; verify elongated aspect, asymmetry, and lee-shadow placement directly from geometry
+    const geomWidths: number[] = [];
+    const geomHeights: number[] = [];
+    const geomAspects: number[] = [];
+    for (const drift of allDrifts) {
+      expect(drift.crestPoints.length).toBeGreaterThanOrEqual(10);
+      expect(drift.basePoints.length).toBeGreaterThanOrEqual(8);
+      expect(drift.leeShadowPoints.length).toBeGreaterThanOrEqual(8);
+
+      const allX = [...drift.crestPoints, ...drift.basePoints].map((p) => p.x);
+      const allY = [...drift.crestPoints, ...drift.basePoints].map((p) => p.y);
+      const geomW = Math.max(...allX) - Math.min(...allX);
+      const geomH = Math.max(...allY) - Math.min(...allY);
+      const geomAspect = geomW / Math.max(0.5, geomH);
+      geomWidths.push(geomW);
+      geomHeights.push(geomH);
+      geomAspects.push(geomAspect);
+      expect(geomAspect).toBeGreaterThanOrEqual(2.0);
+
+      // Verify crest peak is genuinely off-center (wind-swept mound + flattened tail, not a symmetric arch)
+      let highestPt = drift.crestPoints[0];
+      for (const pt of drift.crestPoints) {
+        if (pt.y < highestPt.y) highestPt = pt;
+      }
+      const midX = (Math.min(...allX) + Math.max(...allX)) * 0.5;
+      const peakOffsetRatio = Math.abs(highestPt.x - midX) / Math.max(1, geomW * 0.5);
+      expect(peakOffsetRatio).toBeGreaterThanOrEqual(0.12);
+
+      // Lee shadow sits lower than the sunlit paper-white crest
+      const avgCrestY = drift.crestPoints.reduce((acc, p) => acc + p.y, 0) / drift.crestPoints.length;
+      const avgShadowY =
+        drift.leeShadowPoints.reduce((acc, p) => acc + p.y, 0) / drift.leeShadowPoints.length;
+      expect(avgShadowY).toBeGreaterThan(avgCrestY);
+    }
+
+    // Continuous merged multi-lobe drift lines along beds, fence, and treeline
+    for (const merged of [...bedPlanA.drifts, ...treelinePlan.drifts, ...fencePlan.drifts]) {
+      expect(merged.lobeCount).toBeGreaterThanOrEqual(2);
+    }
+
+    // Crown snow strips elongate along branch/foliage shapes rather than round caps
+    for (const strip of crownPlan.drifts) {
+      expect(strip.aspectRatio).toBeGreaterThanOrEqual(2.8);
+    }
+
+    // Widely varying geometric widths, heights, and aspect ratios across drifts (breaks identical repetition)
+    expect(Math.max(...geomWidths) / Math.min(...geomWidths)).toBeGreaterThan(3.0);
+    expect(Math.max(...geomHeights) / Math.min(...geomHeights)).toBeGreaterThan(2.0);
+    expect(Math.max(...geomAspects) / Math.min(...geomAspects)).toBeGreaterThan(1.5);
   });
 });

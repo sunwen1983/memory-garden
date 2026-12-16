@@ -1214,57 +1214,74 @@ export function buildBrokenCanopyPlan(
 ): BrokenCanopyPlan {
   const r = Math.max(6, radius);
   const rng = createSeededRng(seed + 409);
-  const clusterCount = Math.max(5, stage + 4);
   const clusters: CanopyClusterSpec[] = [];
 
-  // Place asymmetrical lobe clusters on uneven angular & radial offsets (never a uniform ring)
-  const tilt = (rng() - 0.5) * 0.45;
-  for (let i = 0; i < clusterCount; i += 1) {
-    const baseAngle = (i / clusterCount) * Math.PI * 2 + tilt;
-    const angle = baseAngle + (rng() - 0.5) * 0.58;
-    const isMajor = i % 3 === 0;
-    const dist = r * (isMajor ? 0.24 + rng() * 0.34 : 0.44 + rng() * 0.36);
-    const rx = r * (isMajor ? 0.44 + rng() * 0.18 : 0.24 + rng() * 0.14);
-    const ry = rx * (0.68 + rng() * 0.34);
-    // Slight upward wind-lift on upper lobes, wider sprawl on lateral boughs
-    const px = cx + Math.cos(angle) * dist * 1.08;
-    const py = cy + Math.sin(angle) * dist * 0.72 - (Math.sin(angle) < 0 ? r * 0.08 : 0);
+  // 1. Core & lower-center clusters covering the trunk-and-branch forks so branches emerge from foliage
+  const coreCount = stage >= 3 ? 4 : 3;
+  for (let c = 0; c < coreCount; c += 1) {
+    const u = coreCount > 1 ? c / (coreCount - 1) - 0.5 : 0;
+    const px = cx + u * r * 0.64 + (rng() - 0.5) * r * 0.18;
+    const py = cy + r * (0.04 + (c % 2 === 0 ? 0.16 : 0.02)) + (rng() - 0.5) * r * 0.14;
+    const rx = r * (0.44 + rng() * 0.16);
+    const ry = rx * (0.72 + rng() * 0.22);
     clusters.push({
       x: px,
       y: py,
       rx,
       ry,
-      seedOffset: i * 71 + 13,
+      seedOffset: c * 53 + 7,
     });
   }
 
-  // Carve deliberate negative-space sky holes between clusters inside the canopy footprint
-  const holeCount = Math.max(2, Math.min(4, stage + 1));
+  // 2. Asymmetric overlapping outer & upper crown lobes (broken silhouette, never a round lollipop)
+  const outerCount = Math.max(7, stage + 6);
+  const tilt = (rng() - 0.5) * 0.48;
+  for (let i = 0; i < outerCount; i += 1) {
+    const baseAngle = (i / outerCount) * Math.PI * 2 + tilt;
+    const angle = baseAngle + (rng() - 0.5) * 0.52;
+    const isMajor = i % 3 !== 2;
+    const dist = r * (isMajor ? 0.28 + rng() * 0.26 : 0.5 + rng() * 0.28);
+    const rx = r * (isMajor ? 0.42 + rng() * 0.18 : 0.21 + rng() * 0.1);
+    const ry = rx * (0.7 + rng() * 0.28);
+    // Slight upward lift on upper lobes, natural bough sprawl laterally
+    const px = cx + Math.cos(angle) * dist * 1.1;
+    const py = cy + Math.sin(angle) * dist * 0.72 - (Math.sin(angle) < 0 ? r * 0.1 : 0);
+    clusters.push({
+      x: px,
+      y: py,
+      rx,
+      ry,
+      seedOffset: (i + coreCount) * 71 + 13,
+    });
+  }
+
+  // Carve fewer, smaller negative-space sky holes tucked into the upper/mid-outer crown (clear of fork core)
+  const holeCount = stage >= 4 ? 3 : 2;
   const skyHoles: SkyHoleSpec[] = [];
   for (let h = 0; h < holeCount; h += 1) {
-    const ang = -Math.PI * 0.85 + (h / Math.max(1, holeCount - 1)) * Math.PI * 1.15 + (rng() - 0.5) * 0.35;
-    const dist = r * (0.24 + rng() * 0.34);
+    const ang = -Math.PI * 0.88 + (h / Math.max(1, holeCount - 1)) * Math.PI * 0.76 + (rng() - 0.5) * 0.2;
+    const dist = r * (0.42 + rng() * 0.24);
     skyHoles.push({
       x: cx + Math.cos(ang) * dist,
-      y: cy + Math.sin(ang) * dist * 0.7,
-      rx: Math.max(2.6, r * (0.12 + rng() * 0.08)),
-      ry: Math.max(2.0, r * (0.09 + rng() * 0.06)),
+      y: cy + Math.sin(ang) * dist * 0.68 - r * 0.06,
+      rx: Math.max(2.3, r * (0.068 + rng() * 0.036)),
+      ry: Math.max(1.8, r * (0.052 + rng() * 0.026)),
     });
   }
 
   // Irregular wispy outer leaf-tip sprigs breaking the silhouette perimeter
-  const sprigCount = Math.max(4, stage + 4);
+  const sprigCount = Math.max(5, stage + 5);
   const outerSprigs: OuterSprigSpec[] = [];
   for (let s = 0; s < sprigCount; s += 1) {
     const ang = (s / sprigCount) * Math.PI * 2 + (rng() - 0.5) * 0.42;
-    const dist = r * (0.76 + rng() * 0.34);
+    const dist = r * (0.78 + rng() * 0.3);
     const len = r * (0.28 + rng() * 0.22);
     outerSprigs.push({
-      x: cx + Math.cos(ang) * dist * 1.06,
+      x: cx + Math.cos(ang) * dist * 1.08,
       y: cy + Math.sin(ang) * dist * 0.74,
       len,
-      hw: len * (0.2 + rng() * 0.12),
-      angle: ang + (rng() - 0.5) * 0.38,
+      hw: len * (0.22 + rng() * 0.12),
+      angle: ang + (rng() - 0.5) * 0.36,
       isHighlight: Math.sin(ang) < 0 && Math.cos(ang) < 0.35,
     });
   }
@@ -1322,17 +1339,24 @@ function drawFoliageBrushCluster(
 
   ctx.save();
 
-  // Soft translucent watercolor under-glaze (smaller & fragmented in open-canopy mode so sky holes stay open)
+  // Layered translucent watercolor under-glazes (open-canopy trees get richer shadow->midtone->sunlit depth while respecting sky holes)
   if (openCanopy) {
-    ctx.globalAlpha = 0.34 * baseAlpha;
-    ctx.fillStyle = shadowColor;
-    traceOrganicContour(ctx, cx + safeRx * 0.08, cy + safeRy * 0.1, safeRx * 0.66, safeRy * 0.62, seed + 7, 0.24, 9);
-    ctx.fill();
+    if (!isInsideSkyHole(cx, cy, skyHoles)) {
+      ctx.globalAlpha = 0.54 * baseAlpha;
+      ctx.fillStyle = shadowColor;
+      traceOrganicContour(ctx, cx + safeRx * 0.08, cy + safeRy * 0.1, safeRx * 0.78, safeRy * 0.74, seed + 7, 0.22, 10);
+      ctx.fill();
 
-    ctx.globalAlpha = 0.28 * baseAlpha;
-    ctx.fillStyle = midColor;
-    traceOrganicContour(ctx, cx - safeRx * 0.1, cy - safeRy * 0.08, safeRx * 0.58, safeRy * 0.52, seed + 19, 0.26, 9);
-    ctx.fill();
+      ctx.globalAlpha = 0.44 * baseAlpha;
+      ctx.fillStyle = midColor;
+      traceOrganicContour(ctx, cx - safeRx * 0.06, cy - safeRy * 0.05, safeRx * 0.68, safeRy * 0.64, seed + 19, 0.24, 10);
+      ctx.fill();
+
+      ctx.globalAlpha = 0.24 * baseAlpha;
+      ctx.fillStyle = highlightColor;
+      traceOrganicContour(ctx, cx - safeRx * 0.16, cy - safeRy * 0.16, safeRx * 0.5, safeRy * 0.46, seed + 31, 0.24, 9);
+      ctx.fill();
+    }
   } else {
     ctx.globalAlpha = 0.48 * baseAlpha;
     ctx.fillStyle = shadowColor;
@@ -1345,14 +1369,14 @@ function drawFoliageBrushCluster(
     ctx.fill();
   }
 
-  const baseLen = Math.max(4, Math.min(safeRx, safeRy) * 0.48) * dabScale;
+  const baseLen = Math.max(4, Math.min(safeRx, safeRy) * (openCanopy ? 0.56 : 0.48)) * dabScale;
   const count = Math.max(8, Math.floor(strokeCount));
 
   // Layered directional broken dry-brush strokes: shadow underside -> midtone body -> sunlit crown
   for (let i = 0; i < count; i += 1) {
     const t = i / count;
     const ang = rng() * Math.PI * 2;
-    const dist = Math.sqrt(rng()) * (openCanopy ? 1.04 : 0.96);
+    const dist = Math.sqrt(rng()) * (openCanopy ? 1.02 : 0.96);
     const ox = Math.cos(ang) * safeRx * dist;
     const oy = Math.sin(ang) * safeRy * dist;
 
@@ -1360,18 +1384,18 @@ function drawFoliageBrushCluster(
     let color = midColor;
     let sx = cx + ox;
     let sy = cy + oy;
-    let alpha = (0.62 + rng() * 0.24) * baseAlpha;
+    let alpha = ((openCanopy ? 0.72 : 0.62) + rng() * (openCanopy ? 0.22 : 0.24)) * baseAlpha;
 
     if (t < 0.34) {
       color = shadowColor;
       sx += safeRx * 0.12;
       sy += safeRy * 0.16;
-      alpha *= 0.92;
-    } else if (t > 0.74) {
+      alpha *= openCanopy ? 0.94 : 0.92;
+    } else if (t > (openCanopy ? 0.72 : 0.74)) {
       color = highlightColor;
       sx -= safeRx * 0.16;
       sy -= safeRy * 0.18;
-      alpha *= 0.84;
+      alpha *= openCanopy ? 0.88 : 0.84;
     }
 
     // Preserve explicit negative-space sky holes inside broken canopies
@@ -1380,8 +1404,8 @@ function drawFoliageBrushCluster(
     const growthAngle = fanOut
       ? Math.atan2(sy - (cy + safeRy * 0.45), sx - cx) + (rng() - 0.5) * 0.65
       : angleBias + (rng() - 0.5) * 0.8;
-    const len = baseLen * (0.72 + rng() * 0.68);
-    const hw = len * (0.23 + rng() * 0.13);
+    const len = baseLen * ((openCanopy ? 0.76 : 0.72) + rng() * (openCanopy ? 0.66 : 0.68));
+    const hw = len * ((openCanopy ? 0.27 : 0.23) + rng() * (openCanopy ? 0.14 : 0.13));
     const bend = (rng() - 0.5) * 0.28;
 
     drawDryBrushDab(ctx, sx, sy, len, hw, growthAngle, color, alpha, bend, true);
@@ -1406,9 +1430,412 @@ function drawFoliageBrushCluster(
   ctx.restore();
 }
 
+export type SnowDriftZone = 'ground' | 'bed' | 'treeline' | 'fence' | 'crown';
+
+export interface SnowDriftPoint {
+  x: number;
+  y: number;
+}
+
+export interface SnowDriftShapeSpec {
+  zone: SnowDriftZone;
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  aspectRatio: number;
+  tailDirection: -1 | 1;
+  asymmetry: number;
+  lobeCount: number;
+  liftUnderlyingWash: boolean;
+  alpha: number;
+  seed: number;
+  crestPoints: readonly SnowDriftPoint[];
+  basePoints: readonly SnowDriftPoint[];
+  leeShadowPoints: readonly SnowDriftPoint[];
+}
+
+export interface WinterSnowDriftPlan {
+  drifts: readonly SnowDriftShapeSpec[];
+}
+
+function buildSingleWindSweptDrift(params: {
+  zone: SnowDriftZone;
+  cx: number;
+  cy: number;
+  width: number;
+  height: number;
+  tailDirection: -1 | 1;
+  lobeCount: number;
+  liftUnderlyingWash: boolean;
+  alpha: number;
+  seed: number;
+}): SnowDriftShapeSpec {
+  const safeW = Math.max(8, params.width);
+  const minAspect = params.zone === 'crown' ? 2.95 : params.zone === 'fence' ? 3.8 : 2.55;
+  const safeH = Math.max(1.8, Math.min(params.height, safeW / minAspect));
+  const aspectRatio = safeW / safeH;
+  const rng = createSeededRng(params.seed);
+
+  // Prevailing wind shifts the main crest windward and drags a long flattened lee tail
+  const peakS = 0.21 + rng() * 0.14;
+  const lobe2S = 0.5 + rng() * 0.14;
+  const lobe2Amp = params.lobeCount >= 2 ? 0.46 + rng() * 0.2 : 0;
+  const lobe3S = 0.72 + rng() * 0.1;
+  const lobe3Amp = params.lobeCount >= 3 ? 0.26 + rng() * 0.14 : 0;
+  const wobblePhase = rng() * Math.PI * 2;
+  const xLeft = params.cx - safeW * 0.5;
+
+  const crestSamples = 14;
+  const crestPoints: SnowDriftPoint[] = [];
+  let highestPt: SnowDriftPoint = { x: params.cx, y: params.cy };
+
+  for (let i = 0; i < crestSamples; i += 1) {
+    const u = i / (crestSamples - 1);
+    const s = params.tailDirection === 1 ? u : 1 - u;
+
+    // Asymmetric primary mound: steeper windward face, long flattened concave tail
+    const primary =
+      s <= peakS
+        ? Math.pow(Math.max(0, s / peakS), 0.72)
+        : Math.pow(Math.max(0, (1 - s) / Math.max(0.01, 1 - peakS)), 1.72);
+
+    // Merged neighboring mounds along the drift line (smoothly capped below primary crest)
+    const shoulder2 =
+      lobe2Amp > 0 ? lobe2Amp * Math.exp(-Math.pow((s - lobe2S) / 0.16, 2)) : 0;
+    const shoulder3 =
+      lobe3Amp > 0 ? lobe3Amp * Math.exp(-Math.pow((s - lobe3S) / 0.13, 2)) : 0;
+    const endFade = Math.sin(u * Math.PI);
+    const mergedH = Math.min(1.06, Math.max(primary, shoulder2, shoulder3));
+    const micro = Math.sin(u * Math.PI * 3.4 + wobblePhase) * 0.045 * endFade;
+    const lift = Math.max(0, mergedH + micro) * safeH;
+
+    const pt: SnowDriftPoint = {
+      x: xLeft + u * safeW,
+      y: params.cy + safeH * 0.18 - lift,
+    };
+    crestPoints.push(pt);
+    if (i === 0 || pt.y < highestPt.y) highestPt = pt;
+  }
+
+  const baseSamples = 10;
+  const basePoints: SnowDriftPoint[] = [];
+  for (let i = 0; i < baseSamples; i += 1) {
+    const u = i / (baseSamples - 1);
+    const endEnv = Math.sin(u * Math.PI);
+    const sag = (0.18 + 0.14 * endEnv + Math.sin(u * Math.PI * 2.5 + wobblePhase) * 0.05 * endEnv) * safeH;
+    basePoints.push({
+      x: xLeft + u * safeW,
+      y: params.cy + sag,
+    });
+  }
+
+  // Blue-violet shadow polygon concentrated on the lee flank & underside belly (leaving crest paper-white)
+  const leeShadowPoints: SnowDriftPoint[] = [];
+  const shadowSamples = 6;
+  const leeStartU = params.tailDirection === 1 ? peakS * 0.82 : 0.04;
+  const leeEndU = params.tailDirection === 1 ? 0.98 : 1 - peakS * 0.82;
+  for (let i = 0; i < shadowSamples; i += 1) {
+    const t = i / (shadowSamples - 1);
+    const u = leeStartU + (leeEndU - leeStartU) * t;
+    const crestIdx = Math.min(crestPoints.length - 1, Math.round(u * (crestPoints.length - 1)));
+    const cp = crestPoints[crestIdx];
+    const sink = (0.34 + 0.18 * Math.sin(t * Math.PI)) * safeH;
+    leeShadowPoints.push({
+      x: cp.x + params.tailDirection * safeW * 0.025,
+      y: cp.y + sink,
+    });
+  }
+  for (let i = shadowSamples - 1; i >= 0; i -= 1) {
+    const t = i / (shadowSamples - 1);
+    const u = leeStartU * 0.7 + (leeEndU - leeStartU * 0.7) * t;
+    const endEnv = Math.sin(u * Math.PI);
+    leeShadowPoints.push({
+      x: xLeft + u * safeW + params.tailDirection * safeW * 0.03,
+      y: params.cy + safeH * (0.28 + 0.28 * endEnv),
+    });
+  }
+
+  const asymmetry = Math.abs(highestPt.x - params.cx) / Math.max(1, safeW * 0.5);
+
+  return {
+    zone: params.zone,
+    cx: params.cx,
+    cy: params.cy,
+    width: safeW,
+    height: safeH,
+    aspectRatio,
+    tailDirection: params.tailDirection,
+    asymmetry,
+    lobeCount: params.lobeCount,
+    liftUnderlyingWash: params.liftUnderlyingWash,
+    alpha: params.alpha,
+    seed: params.seed,
+    crestPoints,
+    basePoints,
+    leeShadowPoints,
+  };
+}
+
+interface DriftZoneTemplate {
+  nx: number;
+  ny: number;
+  wf: number;
+  hf: number;
+  dir: -1 | 1;
+  lobes: number;
+  alpha: number;
+  lift?: boolean;
+}
+
+interface DriftZoneConfig {
+  seedOffset: number;
+  seedStep: number;
+  jitterX: number;
+  jitterY: number;
+  jitterW: number;
+  jitterH: number;
+  minHeight?: number;
+  defaultLift: boolean;
+  templates: readonly DriftZoneTemplate[];
+}
+
+const DRIFT_ZONE_CONFIGS: Record<SnowDriftZone, DriftZoneConfig> = {
+  bed: {
+    seedOffset: 101,
+    seedStep: 73,
+    jitterX: 0.08,
+    jitterY: 0.07,
+    jitterW: 0.12,
+    jitterH: 0.05,
+    defaultLift: false,
+    templates: [
+      { nx: 0.44, ny: 0.28, wf: 0.78, hf: 0.22, dir: 1, lobes: 3, alpha: 0.9 },
+      { nx: 0.34, ny: 0.64, wf: 0.56, hf: 0.19, dir: 1, lobes: 2, alpha: 0.84 },
+      { nx: 0.71, ny: 0.72, wf: 0.48, hf: 0.14, dir: -1, lobes: 2, alpha: 0.82 },
+    ],
+  },
+  treeline: {
+    // Continuous merged drift lines across treeline while leaving the cottage window zone (0.82..0.925) open
+    seedOffset: 211,
+    seedStep: 89,
+    jitterX: 0.015,
+    jitterY: 0.12,
+    jitterW: 0.03,
+    jitterH: 0.14,
+    defaultLift: false,
+    templates: [
+      { nx: 0.12, ny: 0.48, wf: 0.25, hf: 0.56, dir: 1, lobes: 3, alpha: 0.86 },
+      { nx: 0.33, ny: 0.42, wf: 0.27, hf: 0.68, dir: 1, lobes: 3, alpha: 0.88 },
+      { nx: 0.53, ny: 0.5, wf: 0.22, hf: 0.48, dir: -1, lobes: 2, alpha: 0.84 },
+      { nx: 0.71, ny: 0.44, wf: 0.2, hf: 0.58, dir: 1, lobes: 2, alpha: 0.86 },
+      { nx: 0.965, ny: 0.52, wf: 0.11, hf: 0.44, dir: -1, lobes: 2, alpha: 0.82 },
+    ],
+  },
+  fence: {
+    // Merged snow ridge draped across picket tops + continuous wind-swept base drift
+    seedOffset: 307,
+    seedStep: 52,
+    jitterX: 0.05,
+    jitterY: 0.02,
+    jitterW: 0.08,
+    jitterH: 0.08,
+    minHeight: 2.6,
+    defaultLift: false,
+    templates: [
+      { nx: 0.5, ny: 0.04, wf: 0.94, hf: 0.26, dir: 1, lobes: 3, alpha: 0.92, lift: false },
+      { nx: 0.52, ny: 0.98, wf: 0.86, hf: 0.36, dir: 1, lobes: 2, alpha: 0.78, lift: true },
+    ],
+  },
+  crown: {
+    // Elongated asymmetric snow ledges resting along upper foliage/branch masses (never round caps)
+    seedOffset: 409,
+    seedStep: 67,
+    jitterX: 0.08,
+    jitterY: 0.08,
+    jitterW: 0.1,
+    jitterH: 0.04,
+    defaultLift: false,
+    templates: [
+      { nx: 0.48, ny: 0.24, wf: 0.68, hf: 0.22, dir: 1, lobes: 2, alpha: 0.92 },
+      { nx: 0.28, ny: 0.52, wf: 0.46, hf: 0.18, dir: -1, lobes: 1, alpha: 0.88 },
+      { nx: 0.72, ny: 0.56, wf: 0.5, hf: 0.17, dir: 1, lobes: 2, alpha: 0.88 },
+    ],
+  },
+  ground: {
+    // Sweeping irregular meadow snowbanks (varying scale, aspect ratio, and flattened lee tails)
+    seedOffset: 503,
+    seedStep: 97,
+    jitterX: 0.05,
+    jitterY: 0.05,
+    jitterW: 0.08,
+    jitterH: 0.03,
+    defaultLift: true,
+    templates: [
+      { nx: 0.5, ny: 0.14, wf: 0.56, hf: 0.13, dir: 1, lobes: 3, alpha: 0.76 },
+      { nx: 0.2, ny: 0.52, wf: 0.42, hf: 0.16, dir: 1, lobes: 2, alpha: 0.74 },
+      { nx: 0.82, ny: 0.4, wf: 0.36, hf: 0.11, dir: -1, lobes: 2, alpha: 0.72 },
+      { nx: 0.38, ny: 0.84, wf: 0.48, hf: 0.12, dir: 1, lobes: 3, alpha: 0.74 },
+    ],
+  },
+};
+
 /**
- * Paints a winter snow pillow as reserved unpainted cold-press paper + transparent
- * cool blue-violet underside shadow washes (never flat opaque white circles).
+ * Pure seeded planner for winter snow drifts across beds, distant tree line, fence,
+ * meadow ground, and tree crowns. Produces asymmetric, wind-swept, merged drift shapes
+ * with wide size/aspect-ratio variance instead of repeated round white pillows.
+ */
+export function buildWinterSnowDriftPlan(
+  zone: SnowDriftZone,
+  bounds: { x: number; y: number; width: number; height: number },
+  seed: number,
+): WinterSnowDriftPlan {
+  const bw = Math.max(20, bounds.width);
+  const bh = Math.max(8, bounds.height);
+  const rng = createSeededRng(seed + 1907);
+  const cfg = DRIFT_ZONE_CONFIGS[zone];
+
+  const drifts = cfg.templates.map((t, i) => {
+    const w = bw * (t.wf + (rng() - 0.5) * cfg.jitterW);
+    const rawH = bh * (t.hf + (rng() - 0.5) * cfg.jitterH);
+    const h = cfg.minHeight ? Math.max(cfg.minHeight, rawH) : rawH;
+    return buildSingleWindSweptDrift({
+      zone,
+      cx: bounds.x + bw * (t.nx + (rng() - 0.5) * cfg.jitterX),
+      cy: bounds.y + bh * (t.ny + (rng() - 0.5) * cfg.jitterY),
+      width: w,
+      height: h,
+      tailDirection: t.dir,
+      lobeCount: t.lobes,
+      liftUnderlyingWash: t.lift ?? cfg.defaultLift,
+      alpha: t.alpha,
+      seed: seed + cfg.seedOffset + i * cfg.seedStep,
+    });
+  });
+
+  return { drifts };
+}
+
+function traceClosedSmoothPoints(
+  ctx: CanvasRenderingContext2D,
+  pts: readonly SnowDriftPoint[],
+): void {
+  const n = pts.length;
+  if (n < 3) return;
+  ctx.beginPath();
+  ctx.moveTo((pts[n - 1].x + pts[0].x) * 0.5, (pts[n - 1].y + pts[0].y) * 0.5);
+  for (let i = 0; i < n; i += 1) {
+    const next = pts[(i + 1) % n];
+    ctx.quadraticCurveTo(pts[i].x, pts[i].y, (pts[i].x + next.x) * 0.5, (pts[i].y + next.y) * 0.5);
+  }
+  ctx.closePath();
+}
+
+function drawSnowDriftShape(
+  ctx: CanvasRenderingContext2D,
+  drift: SnowDriftShapeSpec,
+  snowShadowColor: string,
+): void {
+  const rng = createSeededRng(drift.seed + 17);
+  const bodyPoints = [...drift.crestPoints, ...[...drift.basePoints].reverse()];
+  ctx.save();
+
+  // 1. Soft underside contact shadow beneath the drift base
+  ctx.globalAlpha = drift.alpha * 0.42;
+  ctx.fillStyle = snowShadowColor;
+  traceClosedSmoothPoints(ctx, drift.leeShadowPoints);
+  ctx.fill();
+
+  // 2. Reserved unpainted cold-press cotton paper crest & wind-swept body
+  if (drift.liftUnderlyingWash) {
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.globalAlpha = drift.alpha * 0.8;
+    ctx.fillStyle = '#000000';
+    traceClosedSmoothPoints(ctx, bodyPoints);
+    ctx.fill();
+    ctx.restore();
+
+    ctx.globalAlpha = drift.alpha * 0.28;
+    ctx.fillStyle = PAPER_BASE_HEX;
+    traceClosedSmoothPoints(ctx, bodyPoints);
+    ctx.fill();
+  } else {
+    ctx.globalAlpha = drift.alpha * 0.88;
+    ctx.fillStyle = PAPER_BASE_HEX;
+    traceClosedSmoothPoints(ctx, bodyPoints);
+    ctx.fill();
+  }
+
+  // 3. Translucent blue-violet watercolor shadow wash glazed onto the lee slope & underside trough
+  //    (applied AFTER body fill so the lee flank reads clearly shaded while the windward crest stays pure paper-white)
+  ctx.globalAlpha = drift.alpha * 0.36;
+  ctx.fillStyle = snowShadowColor;
+  traceClosedSmoothPoints(ctx, drift.leeShadowPoints);
+  ctx.fill();
+
+  ctx.globalAlpha = drift.alpha * 0.2;
+  ctx.strokeStyle = snowShadowColor;
+  ctx.lineWidth = Math.max(0.7, Math.min(drift.width, drift.height) * 0.09);
+  traceClosedSmoothPoints(ctx, drift.leeShadowPoints);
+  ctx.stroke();
+
+  // 4. Elongated directional dry-brush paper-white highlights along sunlit windward crest + cool lee wisps
+  const crestCount = 3;
+  for (let i = 0; i < crestCount; i += 1) {
+    const idx = Math.min(
+      drift.crestPoints.length - 2,
+      Math.max(1, Math.round((0.16 + i * 0.24) * (drift.crestPoints.length - 1))),
+    );
+    const pt = drift.crestPoints[idx];
+    const next = drift.crestPoints[Math.min(drift.crestPoints.length - 1, idx + 1)];
+    const slopeAng = Math.atan2(next.y - pt.y, Math.max(1, next.x - pt.x));
+    drawDryBrushDab(
+      ctx,
+      pt.x,
+      pt.y + drift.height * 0.12,
+      drift.width * (0.24 + rng() * 0.14),
+      Math.max(1.0, drift.height * 0.18),
+      slopeAng,
+      i < 2 ? PAPER_BASE_HEX : '#dce6f4',
+      drift.alpha * (drift.liftUnderlyingWash ? 0.44 : 0.68),
+      0.08,
+      true,
+    );
+  }
+  ctx.restore();
+}
+
+function drawWinterSnowDrifts(
+  ctx: CanvasRenderingContext2D,
+  zone: SnowDriftZone,
+  bounds: { x: number; y: number; width: number; height: number },
+  snowShadowColor: string,
+  seed: number,
+  tiltRad = 0,
+): void {
+  const plan = buildWinterSnowDriftPlan(zone, bounds, seed);
+  if (Math.abs(tiltRad) > 0.005) {
+    const midX = bounds.x + bounds.width * 0.5;
+    const midY = bounds.y + bounds.height * 0.5;
+    ctx.save();
+    ctx.translate(midX, midY);
+    ctx.rotate(tiltRad);
+    ctx.translate(-midX, -midY);
+    for (const drift of plan.drifts) {
+      drawSnowDriftShape(ctx, drift, snowShadowColor);
+    }
+    ctx.restore();
+    return;
+  }
+  for (const drift of plan.drifts) {
+    drawSnowDriftShape(ctx, drift, snowShadowColor);
+  }
+}
+
+/**
+ * Paints an asymmetric wind-swept winter snow drift as reserved unpainted cold-press paper
+ * paired with cool blue-violet lee/underside shadow washes (replaces round white pillows).
  */
 function drawTexturedSnowPillow(
   ctx: CanvasRenderingContext2D,
@@ -1421,61 +1848,21 @@ function drawTexturedSnowPillow(
   alpha = 0.92,
   liftUnderlyingWash = false,
 ): void {
-  const safeRx = Math.max(1.5, rx);
-  const safeRy = Math.max(1, ry);
-  const rng = createSeededRng(seed);
-
-  ctx.save();
-  // Cool blue-violet translucent watercolor shadow wash under the snow crest
-  ctx.globalAlpha = alpha * 0.58;
-  ctx.fillStyle = snowShadowColor;
-  traceOrganicContour(ctx, cx + safeRx * 0.08, cy + safeRy * 0.28, safeRx * 1.0, safeRy * 0.86, seed + 3, 0.16, 10);
-  ctx.fill();
-
-  // Subtle pigment-pooling rim along shadow belly
-  ctx.globalAlpha = alpha * 0.26;
-  ctx.strokeStyle = snowShadowColor;
-  ctx.lineWidth = Math.max(0.7, Math.min(safeRx, safeRy) * 0.12);
-  traceOrganicContour(ctx, cx + safeRx * 0.06, cy + safeRy * 0.24, safeRx * 0.96, safeRy * 0.82, seed + 3, 0.16, 10);
-  ctx.stroke();
-
-  if (liftUnderlyingWash) {
-    // Lift underlying ground wash softly so raw cold-press paperCanvas glows straight through!
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.globalAlpha = alpha * 0.78;
-    ctx.fillStyle = '#000000';
-    traceOrganicContour(ctx, cx - safeRx * 0.04, cy - safeRy * 0.06, safeRx * 0.92, safeRy * 0.88, seed, 0.15, 10);
-    ctx.fill();
-    ctx.restore();
-  } else {
-    // Reserved warm cold-press cotton paper crest (receives scene-wide tooth multiply+overlay)
-    ctx.globalAlpha = alpha * 0.52;
-    ctx.fillStyle = PAPER_BASE_HEX;
-    traceOrganicContour(ctx, cx, cy, safeRx, safeRy, seed, 0.32, 12);
-    ctx.fill();
-  }
-
-  // Soft broken dry-brush paper-white highlights & cool shadow stipples along crest
-  const dabs = 4;
-  for (let i = 0; i < dabs; i += 1) {
-    const u = (i / (dabs - 1) - 0.5) * 1.25;
-    const dx = cx + u * safeRx;
-    const dy = cy - safeRy * (0.2 - Math.abs(u) * 0.16) + (rng() - 0.5) * safeRy * 0.18;
-    drawDryBrushDab(
-      ctx,
-      dx,
-      dy,
-      safeRx * (0.4 + rng() * 0.2),
-      safeRy * 0.24,
-      (rng() - 0.5) * 0.28,
-      i % 2 === 0 ? PAPER_BASE_HEX : '#e5edf6',
-      alpha * (liftUnderlyingWash ? 0.42 : 0.65),
-      0.1,
-      true,
-    );
-  }
-  ctx.restore();
+  const safeW = Math.max(6, rx * 2.15);
+  const safeH = Math.max(1.8, Math.min(ry * 1.45, safeW / 2.65));
+  const drift = buildSingleWindSweptDrift({
+    zone: 'crown',
+    cx,
+    cy,
+    width: safeW,
+    height: safeH,
+    tailDirection: seed % 3 === 0 ? -1 : 1,
+    lobeCount: safeW > 22 ? 2 : 1,
+    liftUnderlyingWash,
+    alpha,
+    seed,
+  });
+  drawSnowDriftShape(ctx, drift, snowShadowColor);
 }
 
 /**
@@ -1528,9 +1915,303 @@ function drawWatercolorBackrun(
   ctx.restore();
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  if (!hex.startsWith('#') || hex.length !== 7) return hex;
+  const r = parseInt(hex.slice(1, 3), 16);
+  const g = parseInt(hex.slice(3, 5), 16);
+  const b = parseInt(hex.slice(5, 7), 16);
+  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return hex;
+  return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
+}
+
+export type SkyWashColorRole = 'skyTop' | 'skyMid' | 'skyBottom' | 'sunCore';
+
+export interface SkyWashBandSpec {
+  x0: number;
+  x1: number;
+  y0: number;
+  y1: number;
+  thickness: number;
+  alpha: number;
+  colorRole: SkyWashColorRole;
+  fadeStart: number;
+  fadeEnd: number;
+  upperEdge: readonly { x: number; y: number }[];
+  lowerEdge: readonly { x: number; y: number }[];
+}
+
+export interface SkyDiagonalBloomSpec {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  angle: number;
+  alpha: number;
+  colorRole: SkyWashColorRole;
+  seed: number;
+}
+
+export interface SkyGranulationClumpSpec {
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  alpha: number;
+  seed: number;
+}
+
+export interface SkyWashPlan {
+  bands: readonly SkyWashBandSpec[];
+  diagonalBlooms: readonly SkyDiagonalBloomSpec[];
+  granulationClumps: readonly SkyGranulationClumpSpec[];
+}
+
+const SEASON_SKY_SEED_OFFSET: Record<Season, number> = {
+  spring: 101,
+  summer: 233,
+  autumn: 367,
+  winter: 509,
+};
+
+/**
+ * Pure seeded planner for organic, non-striped watercolor sky washes:
+ * partial-width staggered bands with torn wavy contours and horizontal fades,
+ * soft diagonal wet-on-wet blooms, and clumped granulation pockets.
+ */
+export function buildSkyWashPlan(
+  width: number,
+  horizonY: number,
+  season: Season,
+  dusk: boolean,
+  seed = 1103,
+): SkyWashPlan {
+  const safeW = Math.max(64, width);
+  const safeH = Math.max(48, horizonY);
+  const rng = createSeededRng(seed + SEASON_SKY_SEED_OFFSET[season] + (dusk ? 997 : 0));
+
+  // Staggered partial-width wash anchors (left, center, right, diagonal sweeps — never full-width stripes)
+  const templates: ReadonlyArray<{
+    x0Min: number;
+    spanMin: number;
+    spanMax: number;
+    yBase: number;
+    slopeSign: -1 | 1;
+    thMin: number;
+    thMax: number;
+    alphaMin: number;
+    alphaMax: number;
+    colorRole: SkyWashColorRole;
+  }> = [
+    { x0Min: -0.05, spanMin: 0.46, spanMax: 0.66, yBase: 0.09, slopeSign: 1, thMin: 0.08, thMax: 0.14, alphaMin: 0.11, alphaMax: 0.17, colorRole: 'skyTop' },
+    { x0Min: 0.36, spanMin: 0.44, spanMax: 0.66, yBase: 0.15, slopeSign: -1, thMin: 0.13, thMax: 0.22, alphaMin: 0.16, alphaMax: 0.24, colorRole: 'skyMid' },
+    { x0Min: 0.08, spanMin: 0.38, spanMax: 0.56, yBase: 0.27, slopeSign: 1, thMin: 0.06, thMax: 0.1, alphaMin: 0.07, alphaMax: 0.11, colorRole: 'skyBottom' },
+    { x0Min: 0.48, spanMin: 0.36, spanMax: 0.54, yBase: 0.33, slopeSign: -1, thMin: 0.14, thMax: 0.23, alphaMin: 0.12, alphaMax: 0.19, colorRole: 'skyMid' },
+    { x0Min: -0.04, spanMin: 0.42, spanMax: 0.64, yBase: 0.46, slopeSign: 1, thMin: 0.16, thMax: 0.25, alphaMin: 0.15, alphaMax: 0.23, colorRole: 'skyBottom' },
+    { x0Min: 0.28, spanMin: 0.4, spanMax: 0.62, yBase: 0.61, slopeSign: -1, thMin: 0.07, thMax: 0.12, alphaMin: 0.08, alphaMax: 0.14, colorRole: 'sunCore' },
+    { x0Min: 0.52, spanMin: 0.38, spanMax: 0.52, yBase: 0.74, slopeSign: 1, thMin: 0.12, thMax: 0.19, alphaMin: 0.14, alphaMax: 0.22, colorRole: 'skyBottom' },
+    { x0Min: -0.03, spanMin: 0.48, spanMax: 0.68, yBase: 0.85, slopeSign: -1, thMin: 0.15, thMax: 0.23, alphaMin: 0.16, alphaMax: 0.25, colorRole: 'skyBottom' },
+  ];
+
+  const duskScale = dusk ? 0.62 : 1;
+  const edgePoints = 15;
+  const bands: SkyWashBandSpec[] = templates.map((tpl) => {
+    const jitterX = (rng() - 0.5) * 0.09;
+    const rawX0 = Math.max(-0.06, Math.min(0.62, tpl.x0Min + jitterX));
+    const spanFrac = Math.min(0.82, tpl.spanMin + rng() * (tpl.spanMax - tpl.spanMin));
+    const x0 = rawX0 * safeW;
+    const x1 = Math.min(safeW * 1.06, x0 + spanFrac * safeW);
+
+    const yBase = Math.max(0.05, Math.min(0.92, tpl.yBase + (rng() - 0.5) * 0.07));
+    const slope = tpl.slopeSign * (0.04 + rng() * 0.075);
+    const y0 = yBase * safeH;
+    const y1 = Math.max(safeH * 0.04, Math.min(safeH * 0.96, (yBase + slope) * safeH));
+
+    const thickness = safeH * (tpl.thMin + rng() * (tpl.thMax - tpl.thMin));
+    const alpha = (tpl.alphaMin + rng() * (tpl.alphaMax - tpl.alphaMin)) * duskScale;
+    const fadeStart = 0.14 + rng() * 0.18;
+    const fadeEnd = 0.14 + rng() * 0.2;
+
+    const p1 = rng() * Math.PI * 2;
+    const p2 = rng() * Math.PI * 2;
+    const p3 = rng() * Math.PI * 2;
+    const tearCenter = 0.25 + rng() * 0.5;
+    const tearSign = rng() > 0.5 ? 1 : -1;
+
+    const upperEdge: { x: number; y: number }[] = [];
+    const lowerEdge: { x: number; y: number }[] = [];
+    for (let i = 0; i < edgePoints; i += 1) {
+      const u = i / (edgePoints - 1);
+      const px = x0 + (x1 - x0) * u;
+      const centerY = y0 + (y1 - y0) * u;
+      const spineWave =
+        Math.sin(u * Math.PI * 2.1 + p1) * thickness * 0.34 +
+        Math.cos(u * Math.PI * 3.7 + p2) * thickness * 0.19;
+
+      // Torn/pinched localized indentation so top & bottom edges never stay parallel
+      const tearEnv = Math.exp(-Math.pow((u - tearCenter) / 0.22, 2));
+      const endTaper = 0.34 + 0.66 * Math.pow(Math.sin(u * Math.PI), 0.65);
+      const topScale =
+        endTaper *
+        (0.55 +
+          0.32 * Math.sin(u * Math.PI * 2.6 + p3) +
+          0.22 * tearSign * tearEnv +
+          (rng() - 0.5) * 0.26);
+      const botScale =
+        endTaper *
+        (0.56 +
+          0.3 * Math.cos(u * Math.PI * 3.1 - p2) -
+          0.18 * tearSign * tearEnv +
+          (rng() - 0.5) * 0.26);
+
+      const safeTopHalf = Math.max(thickness * 0.12, thickness * 0.58 * topScale);
+      const safeBotHalf = Math.max(thickness * 0.12, thickness * 0.58 * botScale);
+
+      upperEdge.push({ x: px, y: centerY + spineWave - safeTopHalf });
+      lowerEdge.push({ x: px, y: centerY + spineWave + safeBotHalf });
+    }
+
+    return {
+      x0,
+      x1,
+      y0,
+      y1,
+      thickness,
+      alpha,
+      colorRole: tpl.colorRole,
+      fadeStart,
+      fadeEnd,
+      upperEdge,
+      lowerEdge,
+    };
+  });
+
+  // Soft diagonal wet-on-wet sky blooms breaking any horizontal wash rhythm
+  const bloomDefs: ReadonlyArray<{
+    nx: number;
+    ny: number;
+    rx: number;
+    ry: number;
+    angleBase: number;
+    colorRole: SkyWashColorRole;
+  }> = [
+    { nx: 0.18, ny: 0.24, rx: 0.18, ry: 0.24, angleBase: -0.34, colorRole: 'skyMid' },
+    { nx: 0.47, ny: 0.32, rx: 0.21, ry: 0.26, angleBase: 0.28, colorRole: 'skyBottom' },
+    { nx: 0.77, ny: 0.22, rx: 0.19, ry: 0.25, angleBase: -0.31, colorRole: 'skyTop' },
+    { nx: 0.64, ny: 0.64, rx: 0.2, ry: 0.22, angleBase: 0.26, colorRole: 'sunCore' },
+  ];
+  const diagonalBlooms: SkyDiagonalBloomSpec[] = bloomDefs.map((bd, idx) => ({
+    x: safeW * (bd.nx + (rng() - 0.5) * 0.08),
+    y: safeH * (bd.ny + (rng() - 0.5) * 0.1),
+    rx: Math.max(28, safeW * (bd.rx + (rng() - 0.5) * 0.04)),
+    ry: Math.max(16, safeH * (bd.ry + (rng() - 0.5) * 0.05)),
+    angle: bd.angleBase + (rng() - 0.5) * 0.14,
+    alpha: (0.09 + rng() * 0.07) * duskScale,
+    colorRole: bd.colorRole,
+    seed: Math.round(seed + 701 + idx * 89 + rng() * 100),
+  }));
+
+  // Clumped pigment granulation pockets across the sky wash
+  const clumpCount = 6;
+  const granulationClumps: SkyGranulationClumpSpec[] = Array.from({ length: clumpCount }, (_, idx) => {
+    const slotX = (idx + 0.5) / clumpCount;
+    return {
+      x: safeW * Math.max(0.06, Math.min(0.94, slotX + (rng() - 0.5) * 0.12)),
+      y: safeH * (0.12 + rng() * 0.68),
+      rx: Math.max(24, safeW * (0.07 + rng() * 0.08)),
+      ry: Math.max(14, safeH * (0.12 + rng() * 0.14)),
+      alpha: (0.12 + rng() * 0.11) * (dusk ? 0.72 : 1),
+      seed: Math.round(seed + 919 + idx * 67 + rng() * 100),
+    };
+  });
+
+  return { bands, diagonalBlooms, granulationClumps };
+}
+
+function traceBandContour(
+  ctx: CanvasRenderingContext2D,
+  upper: readonly { x: number; y: number }[],
+  lower: readonly { x: number; y: number }[],
+  offsetY = 0,
+): void {
+  if (upper.length < 2 || lower.length < 2) return;
+  ctx.beginPath();
+  ctx.moveTo(upper[0].x, upper[0].y + offsetY);
+  for (let i = 1; i < upper.length - 1; i += 1) {
+    const midX = (upper[i].x + upper[i + 1].x) * 0.5;
+    const midY = (upper[i].y + upper[i + 1].y) * 0.5 + offsetY;
+    ctx.quadraticCurveTo(upper[i].x, upper[i].y + offsetY, midX, midY);
+  }
+  const uLast = upper[upper.length - 1];
+  ctx.lineTo(uLast.x, uLast.y + offsetY);
+
+  const lLast = lower[lower.length - 1];
+  ctx.lineTo(lLast.x, lLast.y + offsetY);
+  for (let i = lower.length - 2; i >= 1; i -= 1) {
+    const midX = (lower[i].x + lower[i - 1].x) * 0.5;
+    const midY = (lower[i].y + lower[i - 1].y) * 0.5 + offsetY;
+    ctx.quadraticCurveTo(lower[i].x, lower[i].y + offsetY, midX, midY);
+  }
+  ctx.lineTo(lower[0].x, lower[0].y + offsetY);
+  ctx.closePath();
+}
+
+function drawSkyWashBand(
+  ctx: CanvasRenderingContext2D,
+  band: SkyWashBandSpec,
+  color: string,
+): void {
+  const transparent = hexToRgba(color, 0);
+  const grad = ctx.createLinearGradient(band.x0, band.y0, band.x1, band.y1);
+  grad.addColorStop(0, transparent);
+  grad.addColorStop(Math.min(0.45, band.fadeStart), color);
+  grad.addColorStop(Math.max(0.55, 1 - band.fadeEnd), color);
+  grad.addColorStop(1, transparent);
+
+  ctx.save();
+  ctx.fillStyle = grad;
+
+  // Soft wet-on-wet outer bleeds above and below so neither torn edge looks ruled or cut out
+  ctx.globalAlpha = band.alpha * 0.32;
+  traceBandContour(ctx, band.upperEdge, band.lowerEdge, -band.thickness * 0.14);
+  ctx.fill();
+  traceBandContour(ctx, band.upperEdge, band.lowerEdge, band.thickness * 0.14);
+  ctx.fill();
+
+  // Main irregular torn-edge wash body
+  ctx.globalAlpha = band.alpha * 0.82;
+  traceBandContour(ctx, band.upperEdge, band.lowerEdge, 0);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSkyDiagonalBloom(
+  ctx: CanvasRenderingContext2D,
+  bloom: SkyDiagonalBloomSpec,
+  color: string,
+  tideColor: string,
+): void {
+  const r = Math.max(bloom.rx, bloom.ry);
+  ctx.save();
+  ctx.translate(bloom.x, bloom.y);
+  ctx.rotate(bloom.angle);
+  ctx.scale(bloom.rx / r, bloom.ry / r);
+
+  // Soft wet-on-wet bleeding watercolor bloom (stronger off-center, feathered edge)
+  const grad = ctx.createRadialGradient(-r * 0.14, -r * 0.08, r * 0.08, 0, 0, r);
+  grad.addColorStop(0, hexToRgba(color, bloom.alpha * 1.15));
+  grad.addColorStop(0.62, hexToRgba(color, bloom.alpha * 0.65));
+  grad.addColorStop(0.88, hexToRgba(tideColor, bloom.alpha * 0.34));
+  grad.addColorStop(1, hexToRgba(color, 0));
+
+  ctx.fillStyle = grad;
+  traceOrganicContour(ctx, 0, 0, r, r, bloom.seed, 0.22, 14);
+  ctx.fill();
+  ctx.restore();
+}
+
 /**
  * Paints a broad, gently wavering watercolor brush band along a horizontal/sloped sweep
- * (used for graded sky bands and contour hill washes).
+ * (used for contour hill washes, meadow washes, and cloud washes).
  */
 function drawBrushBandWash(
   ctx: CanvasRenderingContext2D,
@@ -2823,10 +3504,10 @@ function drawDistantTreeBrush(
       midCol,
       lightCol,
       seed + cl.seedOffset,
-      pass === 'back' ? 6 : 8,
+      pass === 'back' ? 5 : 7,
       {
         baseAlpha,
-        dabScale: 1.04,
+        dabScale: 1.08,
         openCanopy: true,
         skyHoles: canopyPlan.skyHoles,
         granulationStrength: 0.09,
@@ -2846,19 +3527,6 @@ function drawDistantTreeBrush(
       baseAlpha * 0.72,
       0.2,
       true,
-    );
-  }
-
-  if (season === 'winter') {
-    drawTexturedSnowPillow(
-      ctx,
-      pt.x - rx * 0.08,
-      cy - ry * 0.48,
-      rx * 0.64,
-      ry * 0.36,
-      palette.snowShadow,
-      seed + 41,
-      0.84,
     );
   }
 }
@@ -2885,37 +3553,36 @@ function drawStaticSkyLayer(
   ctx.fillRect(0, 0, w, horizonY + 26);
   ctx.restore();
 
-  // Layered translucent horizontal watercolor brush washes across the sky
-  const skyBands = [
-    { y: 0.12, color: palette.skyMid, alpha: dusk ? 0.14 : 0.22, th: 0.1 },
-    { y: 0.24, color: palette.skyBottom, alpha: dusk ? 0.11 : 0.18, th: 0.085 },
-    { y: 0.34, color: palette.skyMid, alpha: dusk ? 0.1 : 0.15, th: 0.075 },
-    { y: 0.48, color: palette.skyBottom, alpha: dusk ? 0.14 : 0.24, th: 0.11 },
-    { y: 0.7, color: palette.sunCore, alpha: dusk ? 0.07 : 0.16, th: 0.1 },
-    { y: 0.86, color: palette.skyBottom, alpha: dusk ? 0.14 : 0.26, th: 0.12 },
-  ];
-  for (let i = 0; i < skyBands.length; i += 1) {
-    const b = skyBands[i];
-    drawBrushBandWash(
-      ctx,
-      -w * 0.04,
-      horizonY * b.y,
-      w * 1.04,
-      horizonY * (b.y + (i % 2 === 0 ? 0.025 : -0.02)),
-      horizonY * b.th,
-      b.color,
-      b.alpha,
-      1100 + i * 73,
-    );
+  // Irregular staggered partial-width watercolor sky washes, diagonal blooms, and clumped granulation
+  const skyWashPlan = buildSkyWashPlan(w, horizonY, season, dusk);
+  const resolveSkyColor = (role: SkyWashColorRole): string => {
+    switch (role) {
+      case 'skyTop':
+        return palette.skyTop;
+      case 'skyMid':
+        return palette.skyMid;
+      case 'sunCore':
+        return palette.sunCore;
+      default:
+        return palette.skyBottom;
+    }
+  };
+
+  for (const band of skyWashPlan.bands) {
+    drawSkyWashBand(ctx, band, resolveSkyColor(band.colorRole));
   }
 
-  // Deliberate wet-on-wet sky backruns / cauliflower watercolor blooms
+  for (const bloom of skyWashPlan.diagonalBlooms) {
+    drawSkyDiagonalBloom(ctx, bloom, resolveSkyColor(bloom.colorRole), palette.skyTop);
+  }
+
+  // Soft wet-on-wet sky backruns / cauliflower watercolor blooms
   for (const br of watercolorPlan.backruns) {
     if (br.zone !== 'sky') continue;
-    drawWatercolorBackrun(ctx, br.x, br.y, br.rx, br.ry, palette.skyTop, br.seed, br.alpha, !dusk);
+    drawWatercolorBackrun(ctx, br.x, br.y, br.rx, br.ry, palette.skyTop, br.seed, br.alpha * 0.62, !dusk);
   }
 
-  // Pigment granulation settling into pitted cold-press paper valleys (strong in sky wash)
+  // Pigment granulation settling into pitted cold-press paper valleys (base veil + clumped pockets)
   ctx.save();
   ctx.beginPath();
   ctx.moveTo(0, 0);
@@ -2924,8 +3591,23 @@ function drawStaticSkyLayer(
   ctx.lineTo(0, horizonY + 26);
   ctx.closePath();
   ctx.clip();
-  applyGranulationInClip(ctx, 0, 0, w, horizonY + 26, watercolorPlan.granulationStrength.sky);
+  applyGranulationInClip(ctx, 0, 0, w, horizonY + 26, watercolorPlan.granulationStrength.sky * 0.72);
   ctx.restore();
+
+  for (const clump of skyWashPlan.granulationClumps) {
+    ctx.save();
+    traceOrganicContour(ctx, clump.x, clump.y, clump.rx, clump.ry, clump.seed, 0.24, 12);
+    ctx.clip();
+    applyGranulationInClip(
+      ctx,
+      clump.x - clump.rx,
+      clump.y - clump.ry,
+      clump.rx * 2,
+      clump.ry * 2,
+      Math.min(0.36, watercolorPlan.granulationStrength.sky + clump.alpha * 0.85),
+    );
+    ctx.restore();
+  }
 
   // Sun with warm golden-hour wash & reserved paper-white sun core (day), or crescent moon (dusk)
   const orbX = dusk ? w * 0.8 : w * 0.22;
@@ -3227,19 +3909,17 @@ function drawPlantedBed(
         0.18,
       );
     }
+  }
 
-    if (season === 'winter' && cushion.snowCap) {
-      drawTexturedSnowPillow(
-        ctx,
-        cx,
-        cy - cry * 0.22,
-        crx * 0.76,
-        cry * 0.56,
-        palette.snowShadow,
-        cSeed + 19,
-        cushion.brightSnow ? 0.92 : 0.78,
-      );
-    }
+  // Winter beds: fewer, larger merged asymmetric wind-swept snow drifts instead of per-cushion round pillows
+  if (season === 'winter') {
+    drawWinterSnowDrifts(
+      ctx,
+      'bed',
+      { x: -rx * 0.9, y: -ry * 0.72, width: rx * 1.8, height: ry * 1.44 },
+      palette.snowShadow,
+      bedSeed + 709,
+    );
   }
 
   // Dense clustered gouache perennial flower drifts (winter shows frosted cream/ice/seedheads, never summer-red)
@@ -3388,10 +4068,17 @@ function drawFenceWoodwork(
       ctx.globalAlpha = 0.42;
       ctx.fillRect(px + picketW * 0.08, py - fenceH + 1.5 * scale, picketW * 0.4, fenceH - 1.5 * scale);
       ctx.globalAlpha = 1;
+    }
 
-      if (season === 'winter') {
-        drawTexturedSnowPillow(ctx, px, py - fenceH, picketW * 0.75, 2.5 * scale, palette.snowShadow, 3300 + i * 17, 0.9);
-      }
+    // Continuous merged snow drift draped along the fence ridge & wind-swept base (not per-picket dots)
+    if (season === 'winter') {
+      drawWinterSnowDrifts(
+        ctx,
+        'fence',
+        { x: startX, y: y - fenceH, width: Math.max(24, endX - startX), height: fenceH },
+        palette.snowShadow,
+        3301 + segIdx * 83,
+      );
     }
   }
   ctx.restore();
@@ -3579,6 +4266,17 @@ function drawStaticLandscapeLayer(
     drawDistantTreeBrush(ctx, tree, metrics, palette, season, 'front');
   }
 
+  // Continuous merged wind-swept snow drifts undulating along the winter treeline (keeping cottage clear)
+  if (season === 'winter') {
+    drawWinterSnowDrifts(
+      ctx,
+      'treeline',
+      { x: 0, y: horizonY - 52 * scale, width: w, height: Math.max(18, 34 * scale) },
+      palette.snowShadow,
+      2801,
+    );
+  }
+
   // Soft horizon atmospheric mist wash
   const haze = ctx.createLinearGradient(0, horizonY * 0.82, 0, horizonY * 1.15);
   haze.addColorStop(0, 'rgba(255,255,255,0)');
@@ -3640,20 +4338,15 @@ function drawStaticLandscapeLayer(
   applyGranulationInClip(ctx, 0, groundTop, w, h - groundTop, watercolorPlan.granulationStrength.meadow);
   ctx.restore();
 
-  // Sunlit dapple washes & winter reserved paper-white snowbanks with cool blue-violet shadows
+  // Sunlit dapple washes & winter wind-swept reserved paper-white snowbanks with lee blue-violet shadows
   if (season === 'winter') {
-    const snowDrifts = [
-      { nx: 0.52, ny: 0.47, rx: 0.32, ry: 0.075 },
-      { nx: 0.17, ny: 0.72, rx: 0.26, ry: 0.085 },
-      { nx: 0.84, ny: 0.64, rx: 0.24, ry: 0.07 },
-      { nx: 0.36, ny: 0.88, rx: 0.28, ry: 0.07 },
-    ];
-    for (let i = 0; i < snowDrifts.length; i += 1) {
-      const sd = snowDrifts[i];
-      const pt = metrics.projectPoint(sd.nx, sd.ny);
-      // Lift meadow wash so true unpainted cold-press paperCanvas shows through as winter snow!
-      drawTexturedSnowPillow(ctx, pt.x, pt.y, w * sd.rx, h * sd.ry, palette.snowShadow, 2400 + i * 31, 0.72, true);
-    }
+    drawWinterSnowDrifts(
+      ctx,
+      'ground',
+      { x: 0, y: groundTop + (h - groundTop) * 0.06, width: w, height: (h - groundTop) * 0.88 },
+      palette.snowShadow,
+      2400,
+    );
   } else {
     const knoll = metrics.projectPoint(0.52, 0.465);
     drawGouacheWash(
@@ -4425,6 +5118,27 @@ function drawMilestoneTree(plant: PlantDrawContext): PlantDrawResult {
   drawAuraIfSpecial(plant, topX, topY - canopyR * 0.2, canopyR * 1.55);
 
   ctx.save();
+  const hasLeafyCrown = stage > 0 && !(season === 'winter' && stage < 4);
+  const shadowCol = stage === 4 ? palette.evergreenFill : palette.foliagePrimary;
+  const midCol = stage === 4 ? (season === 'winter' ? '#3f6d5a' : '#46765d') : palette.foliageSecondary;
+  const lightCol =
+    stage === 4
+      ? season === 'winter'
+        ? '#719888'
+        : palette.foliageHighlight
+      : palette.foliageHighlight;
+  const crownCenterY = topY - canopyR * 0.02;
+
+  // Deep branch-fork interior shadow mass tucked around trunk/forks (kept clear of upper/outer sky holes)
+  if (hasLeafyCrown) {
+    ctx.save();
+    ctx.globalAlpha = season === 'winter' ? 0.52 : 0.44;
+    ctx.fillStyle = shadowCol;
+    traceOrganicContour(ctx, topX + canopyR * 0.04, crownCenterY + canopyR * 0.14, canopyR * 0.58, canopyR * 0.44, seed + 17, 0.2, 10);
+    ctx.fill();
+    ctx.restore();
+  }
+
   // Hand-painted tapered trunk with warm bark wash + soft dark ink-touch accent
   ctx.lineCap = 'round';
   ctx.strokeStyle = '#624b3a';
@@ -4456,14 +5170,14 @@ function drawMilestoneTree(plant: PlantDrawContext): PlantDrawResult {
     const branchCount = stage >= 3 ? 3 : 2;
     for (let i = 0; i < branchCount; i += 1) {
       const dir = i % 2 === 0 ? -1 : 1;
-      const startY = y - trunkH * (0.55 + i * 0.14);
+      const startY = y - trunkH * (0.62 + i * 0.11);
       ctx.beginPath();
       ctx.moveTo(x + sway * 1.2 * scale, startY);
       ctx.quadraticCurveTo(
-        x + dir * canopyR * 0.35,
+        x + dir * canopyR * 0.3,
         startY - 6 * scale,
-        topX + dir * canopyR * (0.55 + rng() * 0.2),
-        startY - canopyR * 0.42,
+        topX + dir * canopyR * (0.48 + rng() * 0.16),
+        startY - canopyR * 0.38,
       );
       ctx.stroke();
     }
@@ -4485,25 +5199,38 @@ function drawMilestoneTree(plant: PlantDrawContext): PlantDrawResult {
       ctx.lineTo(bx, by);
       ctx.stroke();
 
-      ctx.strokeStyle = 'rgba(244, 248, 252, 0.86)';
-      ctx.lineWidth = 1.2 * scale;
-      ctx.beginPath();
-      ctx.moveTo(topX, topY - 1.2 * scale);
-      ctx.lineTo(bx, by - 1.2 * scale);
-      ctx.stroke();
+      // Elongated wind-swept snow ribbon clinging along the upper edge of each bare winter branch
+      const branchLen = Math.hypot(bx - topX, by - topY);
+      const branchAng = Math.atan2(by - topY, bx - topX);
+      drawDryBrushDab(
+        ctx,
+        (topX + bx) * 0.5,
+        (topY + by) * 0.5 - 1.6 * scale,
+        branchLen * 0.82,
+        1.7 * scale,
+        branchAng,
+        PAPER_BASE_HEX,
+        0.88,
+        0.1,
+        true,
+      );
+      drawDryBrushDab(
+        ctx,
+        (topX + bx) * 0.5 + 0.8 * scale,
+        (topY + by) * 0.5 - 0.3 * scale,
+        branchLen * 0.68,
+        1.1 * scale,
+        branchAng,
+        palette.snowShadow,
+        0.36,
+        0.08,
+        false,
+      );
     }
   } else {
-    const shadowCol = stage === 4 ? palette.evergreenFill : palette.foliagePrimary;
-    const midCol = stage === 4 ? '#42705b' : palette.foliageSecondary;
-    const lightCol =
-      stage === 4
-        ? season === 'winter'
-          ? '#6f9686'
-          : palette.foliageHighlight
-        : palette.foliageHighlight;
-    const canopyPlan = buildBrokenCanopyPlan(topX, topY - canopyR * 0.14, canopyR, stage, seed);
+    const canopyPlan = buildBrokenCanopyPlan(topX, crownCenterY, canopyR, stage, seed);
 
-    // Broken irregular multi-cluster watercolor canopy with explicit negative-space sky holes
+    // Fuller layered multi-cluster watercolor canopy overlapping branch forks with small bounded sky holes
     for (let i = 0; i < canopyPlan.clusters.length; i += 1) {
       const cl = canopyPlan.clusters[i];
       drawFoliageBrushCluster(
@@ -4516,9 +5243,9 @@ function drawMilestoneTree(plant: PlantDrawContext): PlantDrawResult {
         midCol,
         lightCol,
         seed + cl.seedOffset,
-        10 + stage * 2,
+        11 + stage * 2,
         {
-          dabScale: 1.05,
+          dabScale: 1.12,
           openCanopy: true,
           skyHoles: canopyPlan.skyHoles,
           granulationStrength: 0.1,
@@ -4544,21 +5271,48 @@ function drawMilestoneTree(plant: PlantDrawContext): PlantDrawResult {
     }
 
     if (season === 'winter' && stage === 4) {
-      for (let i = 0; i < canopyPlan.clusters.length; i += 1) {
-        const cl = canopyPlan.clusters[i];
-        if (cl.y <= topY - canopyR * 0.04) {
-          drawTexturedSnowPillow(
-            ctx,
-            cl.x,
-            cl.y - cl.ry * 0.44,
-            cl.rx * 0.88,
-            cl.ry * 0.48,
-            palette.snowShadow,
-            seed + 401 + i * 37,
-            0.92,
-          );
+      // Fit elongated snow drifts directly to the upper foliage clusters and crown slope
+      const upperClusters = canopyPlan.clusters.filter((c) => c.y <= crownCenterY + canopyR * 0.14);
+      let minX = topX - canopyR * 0.95;
+      let maxX = topX + canopyR * 0.95;
+      let minY = crownCenterY - canopyR * 0.72;
+      let maxY = crownCenterY + canopyR * 0.12;
+      let leftYSum = 0;
+      let leftCount = 0;
+      let rightYSum = 0;
+      let rightCount = 0;
+      if (upperClusters.length > 0) {
+        minX = Math.min(...upperClusters.map((c) => c.x - c.rx * 0.78));
+        maxX = Math.max(...upperClusters.map((c) => c.x + c.rx * 0.78));
+        minY = Math.min(...upperClusters.map((c) => c.y - c.ry * 0.72));
+        maxY = Math.max(...upperClusters.map((c) => c.y + c.ry * 0.12));
+        for (const c of upperClusters) {
+          if (c.x < topX) {
+            leftYSum += c.y;
+            leftCount += 1;
+          } else {
+            rightYSum += c.y;
+            rightCount += 1;
+          }
         }
       }
+      const crownTilt =
+        leftCount > 0 && rightCount > 0
+          ? Math.max(-0.18, Math.min(0.18, Math.atan2(rightYSum / rightCount - leftYSum / leftCount, Math.max(12, (maxX - minX) * 0.5))))
+          : 0;
+      drawWinterSnowDrifts(
+        ctx,
+        'crown',
+        {
+          x: minX,
+          y: minY,
+          width: Math.max(canopyR * 1.1, maxX - minX),
+          height: Math.max(canopyR * 0.48, maxY - minY),
+        },
+        palette.snowShadow,
+        seed + 401,
+        crownTilt,
+      );
     }
 
     // Seasonal or anniversary watercolor blossom dabs tucked onto leaf clusters (respecting sky holes)
@@ -4567,7 +5321,7 @@ function drawMilestoneTree(plant: PlantDrawContext): PlantDrawResult {
       const dots = anniversary ? 16 : inPlantedSeason ? 10 : 7;
       for (let i = 0; i < dots; i += 1) {
         const bx = topX + (rng() - 0.5) * canopyR * 1.35;
-        const by = topY - canopyR * 0.18 + (rng() - 0.5) * canopyR * 0.88;
+        const by = crownCenterY - canopyR * 0.06 + (rng() - 0.5) * canopyR * 0.88;
         if (isInsideSkyHole(bx, by, canopyPlan.skyHoles)) continue;
         const bs = (anniversary ? 4.4 : 3.2) * scale;
         drawDryBrushDab(ctx, bx, by, bs * 2.1, bs * 0.82, rng() * Math.PI, bloomCol, 0.9, 0.18);
@@ -4610,13 +5364,11 @@ function drawPhotoShrub(plant: PlantDrawContext, bloomColor: string | undefined)
   }
 
   const lobes = stage + 3;
-  const lobePoints: Array<{ lx: number; ly: number; lr: number }> = [];
   for (let i = 0; i < lobes; i += 1) {
     const a = -Math.PI + (i / Math.max(1, lobes - 1)) * Math.PI;
     const lx = x + Math.cos(a) * shrubR * 0.44 + sway * 1.5 * scale;
     const ly = y - shrubR * 0.44 + Math.sin(a) * shrubR * 0.34;
     const lr = shrubR * (0.48 + rng() * 0.16);
-    lobePoints.push({ lx, ly, lr });
     drawFoliageBrushCluster(
       ctx,
       lx,
@@ -4632,21 +5384,20 @@ function drawPhotoShrub(plant: PlantDrawContext, bloomColor: string | undefined)
     );
   }
 
-  // Winter shrubs keep deep evergreen brushwork AND wear textured blue-shadow snow pillows
+  // Winter shrubs keep deep evergreen brushwork AND wear elongated merged wind-swept snow drifts
   if (season === 'winter') {
-    for (let i = 0; i < lobePoints.length; i += 1) {
-      const lobe = lobePoints[i];
-      drawTexturedSnowPillow(
-        ctx,
-        lobe.lx,
-        lobe.ly - lobe.lr * 0.42,
-        lobe.lr * 0.88,
-        lobe.lr * 0.46,
-        palette.snowShadow,
-        seed + 503 + i * 37,
-        0.94,
-      );
-    }
+    drawWinterSnowDrifts(
+      ctx,
+      'crown',
+      {
+        x: x - shrubR * 0.92 + sway * 1.5 * scale,
+        y: y - shrubR * 1.04,
+        width: shrubR * 1.84,
+        height: shrubR * 0.62,
+      },
+      palette.snowShadow,
+      seed + 503,
+    );
   }
 
   // Clustered gouache blossom dabs (peak in planted season & anniversary; subtle frosted buds in winter)
@@ -4957,10 +5708,22 @@ function drawRoseArbor(
       6,
       { dabScale: 1.0 },
     );
+  }
 
-    if (season === 'winter' && i >= 3 && i <= 14 && i % 2 === 0) {
-      drawTexturedSnowPillow(ctx, lx, ly - 3 * s, 5 * s, 2.4 * s, palette.snowShadow, 7200 + i * 19, 0.9);
-    }
+  // Merged asymmetric snow drifts draped across the upper arbor arch (instead of repeated small caps)
+  if (season === 'winter') {
+    drawWinterSnowDrifts(
+      ctx,
+      'crown',
+      {
+        x: -halfW * 0.96,
+        y: -postH - halfW * 1.18,
+        width: halfW * 1.92,
+        height: halfW * 0.72,
+      },
+      palette.snowShadow,
+      7201,
+    );
   }
 
   // Clustered gouache climbing roses / seasonal accents tucked across garland
@@ -5375,22 +6138,12 @@ function drawDecorativeBush(
   if (season === 'winter') {
     drawTexturedSnowPillow(
       ctx,
-      x - 0.16 * r,
-      y - 0.67 * r,
-      0.53 * r,
-      0.28 * r,
-      palette.snowShadow,
-      seed + 601,
-      0.94,
-    );
-    drawTexturedSnowPillow(
-      ctx,
-      x + 0.24 * r,
-      y - 0.6 * r,
-      0.46 * r,
+      x + 0.04 * r,
+      y - 0.66 * r,
+      0.86 * r,
       0.24 * r,
       palette.snowShadow,
-      seed + 643,
+      seed + 601,
       0.94,
     );
   } else if (bloomOffsets) {
@@ -5701,8 +6454,7 @@ function drawForegroundFraming(
     }
 
     if (season === 'winter') {
-      drawTexturedSnowPillow(ctx, dirX * 28 * sideScale, -30 * sideScale, 22 * sideScale, 8 * sideScale, palette.snowShadow, 8711 + side * 37, 0.9);
-      drawTexturedSnowPillow(ctx, dirX * 66 * sideScale, -14 * sideScale, 16 * sideScale, 6.5 * sideScale, palette.snowShadow, 8723 + side * 37, 0.84);
+      drawTexturedSnowPillow(ctx, dirX * 42 * sideScale, -24 * sideScale, 36 * sideScale, 8.5 * sideScale, palette.snowShadow, 8711 + side * 37, 0.9);
     } else {
       // Soft foreground wildflower bloom dabs tucked into framing foliage
       const bloomOffsets = [
