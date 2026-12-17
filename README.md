@@ -71,7 +71,7 @@ and a PostgREST-compatible Data API in one account.
   configuration reference: Vite build (`npm ci` → `npm run build` → `dist`),
   SPA fallback, backend database at Basic-plan limits, email/password auth,
   preview + production environments.
-- [`migrations/0001_init.sql`](migrations/0001_init.sql) — `gardens`,
+- [`migrations/20261216000001_init.sql`](migrations/20261216000001_init.sql) — `gardens`,
   `memories`, `waterings` with row-level security: owner-only policies via
   `auth.uid()` for the `authenticated` role, explicit grants, no anonymous
   access. The publishable key is public; these policies keep each family's

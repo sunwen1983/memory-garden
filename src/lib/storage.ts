@@ -245,7 +245,7 @@ export class LocalCaptionService implements CaptionService {
 //   `@aws-amplifygen3/backend-client-js` (installed by
 //   `aws amplifygen3 local init --type fullstack`), then PostgREST-style
 //   queries against gardens/memories/waterings under the RLS policies in
-//   migrations/0001_init.sql. Requires a signed-in user (email/password).
+//   migrations/20261216000001_init.sql. Requires a signed-in user (email/password).
 // - AmplifyMediaStore: S3 integration (`aws amplifygen3 integration connect
 //   s3 ...`) exposes BUCKET_NAME to SERVER code only, so uploads need a
 //   server endpoint issuing presigned URLs. This static Vite SPA has no

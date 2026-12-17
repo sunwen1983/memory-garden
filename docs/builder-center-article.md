@@ -65,7 +65,7 @@ absent, run the local demo garden.
 sign-in, and the backend database pinned to Basic-plan limits (one capacity
 unit, one backup day — values above your plan fail the deployment, a detail
 the configuration reference states plainly and I appreciated). The schema
-lives in `migrations/0001_init.sql`: gardens, memories, and waterings, with
+lives in `migrations/20261216000001_init.sql`: gardens, memories, and waterings, with
 row-level security doing the real privacy work. Policies target the
 `authenticated` role and compare `auth.uid()` against the garden owner
 through the whole tree, so the public publishable key can never read another

@@ -18,7 +18,7 @@ Official references:
   a random suffix if the name is taken — always use the URL the deploy prints).
 - A backend per environment: managed Postgres + email/password sign-in
   (managed Better Auth) + PostgREST-compatible Data API, with
-  `migrations/0001_init.sql` applied (gardens / memories / waterings, RLS
+  `migrations/20261216000001_init.sql` applied (gardens / memories / waterings, RLS
   owner-only via `auth.uid()`).
 - The deployed site shows the fictional demo garden immediately. The Data API
   client (`AmplifyMemoryStore`) is still an honest stub, so the UI falls back
@@ -124,7 +124,7 @@ Check together:
 
 - [ ] Preview URL loads, spring demo garden renders, plants clickable.
 - [ ] Season scrubber + language toggle work; mobile width looks right.
-- [ ] Deploy output says backend READY and lists migration `0001_init.sql`.
+- [ ] Deploy output says backend READY and lists migration `20261216000001_init.sql`.
 
 If the build fails, read the build log link the CLI prints before retrying;
 do not keep redeploying blindly.
