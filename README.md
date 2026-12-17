@@ -14,6 +14,9 @@ landscape architect turned software engineer: place, growth, and season are
 mechanics here, not decoration. If a feature works just as well in a grid, it
 doesn't belong in the garden.
 
+
+**Live demo:** https://memory-garden-p2wgh3.amplify.app
+
 ![Memory Garden in spring](docs/screenshots/spring.png)
 
 | Winter | Paper texture (close-up) | Mobile at dusk |
