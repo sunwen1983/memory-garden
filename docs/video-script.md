@@ -74,11 +74,12 @@ show local run + config and say "preview" honestly — do not fake a URL.)
 
 > "My daughter is six. One day she'll walk this garden and hear voices from
 > the year she learned to ride a bike — in both her languages. Gardens
-> shouldn't be demos. They should be kept. This is Memory Garden, built on
-> AWS Amplify."
+> shouldn't be demos. They should be kept. This is Memory Garden, built for
+> the AWS Amplify Your Ideas Competition."
 
-Screen: end card — production URL + repo URL (fill after deploy/push),
-"Demo garden data is fictional" small print.
+Screen: end card — live URL (`https://memory-garden-p2wgh3.amplify.app`) + repo
+URL (`https://github.com/sunwen1983/memory-garden`), "Demo garden data is
+fictional" small print.
 
 ## Recording checklist
 
@@ -87,3 +88,4 @@ Screen: end card — production URL + repo URL (fill after deploy/push),
 - [ ] Browser zoom 100%, notifications off, bookmarks bar hidden
 - [ ] Mic check; narration lines above are the script, natural delivery fine
 - [ ] Export < 3:00, captions burned or uploaded
+- [ ] YouTube description starts with `#AWSAmplifyCompetition` and includes the live URL `https://memory-garden-p2wgh3.amplify.app`

@@ -1,4 +1,5 @@
-import type { Memory, NewMemoryInput, Watering } from '../types';
+import { createClient, type BackendClient } from '@aws-amplifygen3/backend-client-js';
+import type { Memory, MemoryKind, NewMemoryInput, Watering } from '../types';
 import type { BackendConfig } from './backendConfig';
 import { findAnchor } from './garden';
 import { DEMO_GARDEN_ID, createDemoSeedMemories } from './seed';
@@ -57,6 +58,25 @@ function createId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function normalizePlantInput(input: NewMemoryInput, id: string) {
+  if (!findAnchor(input.anchorId)) {
+    throw new Error(`Unknown garden anchor: ${input.anchorId}`);
+  }
+  const plantedAt = input.plantedAt ?? new Date().toISOString();
+  const titleEn = input.titleEn.trim() || input.titleCn.trim() || 'Untitled Memory';
+  const titleCn = input.titleCn.trim() || input.titleEn.trim() || '未命名记忆';
+  return {
+    plantedAt,
+    titleEn,
+    titleCn,
+    bodyEn: input.bodyEn.trim(),
+    bodyCn: input.bodyCn.trim(),
+    transcript: input.transcript?.trim() || undefined,
+    authorLabel: input.authorLabel?.trim() || undefined,
+    plantSeed: hashSeed(`${id}:${input.anchorId}:${plantedAt}`),
+  };
+}
+
 function getBrowserStorage(): StorageLike | null {
   if (typeof window !== 'undefined' && window.localStorage) {
     return window.localStorage;
@@ -113,29 +133,26 @@ export class LocalMemoryStore implements MemoryStore {
   }
 
   async plant(input: NewMemoryInput, gardenId: string = DEMO_GARDEN_ID): Promise<Memory> {
-    if (!findAnchor(input.anchorId)) {
-      throw new Error(`Unknown garden anchor: ${input.anchorId}`);
-    }
-    const all = this.loadAll();
-    const plantedAt = input.plantedAt ?? new Date().toISOString();
     const id = createId('mem');
+    const normalized = normalizePlantInput(input, id);
+    const all = this.loadAll();
 
     const memory: Memory = {
       id,
       gardenId,
       kind: input.kind,
-      titleEn: input.titleEn.trim() || input.titleCn.trim() || 'Untitled Memory',
-      titleCn: input.titleCn.trim() || input.titleEn.trim() || '未命名记忆',
-      bodyEn: input.bodyEn.trim(),
-      bodyCn: input.bodyCn.trim(),
+      titleEn: normalized.titleEn,
+      titleCn: normalized.titleCn,
+      bodyEn: normalized.bodyEn,
+      bodyCn: normalized.bodyCn,
       mediaKey: input.mediaKey,
       bloomColor: input.bloomColor,
-      transcript: input.transcript?.trim() || undefined,
+      transcript: normalized.transcript,
       anchorId: input.anchorId,
-      plantSeed: hashSeed(`${id}:${input.anchorId}:${plantedAt}`),
-      plantedAt,
+      plantSeed: normalized.plantSeed,
+      plantedAt: normalized.plantedAt,
       waterings: [],
-      authorLabel: input.authorLabel?.trim() || undefined,
+      authorLabel: normalized.authorLabel,
     };
 
     all.push(memory);
@@ -237,15 +254,285 @@ export class LocalCaptionService implements CaptionService {
 }
 
 // ---------------------------------------------------------------------------
-// Amplify Gen 3 & Amazon Bedrock TODO stubs (intentionally throw, never fake)
+// Amplify Gen 3 Data API client (gardens / memories / waterings via PostgREST)
+// ---------------------------------------------------------------------------
+
+export interface AmplifyResult<T = unknown> {
+  data: T | null;
+  error: { message: string } | null;
+}
+
+export interface AmplifyLeafQuery extends PromiseLike<AmplifyResult<unknown>> {
+  single(): PromiseLike<AmplifyResult<unknown>>;
+  limit(count: number): PromiseLike<AmplifyResult<unknown>>;
+  order(column: string, options?: { ascending?: boolean }): PromiseLike<AmplifyResult<unknown>>;
+}
+
+export interface AmplifyFilterQuery extends AmplifyLeafQuery {
+  select(columns?: string): AmplifyLeafQuery;
+  eq(column: string, value: string): AmplifyLeafQuery;
+}
+
+export interface AmplifyTableQuery {
+  select(columns?: string): AmplifyFilterQuery;
+  insert(values: Record<string, unknown>): AmplifyFilterQuery;
+}
+
+export interface AmplifyDataClient {
+  from(table: string): AmplifyTableQuery;
+}
+
+export type AmplifyClientFactory = (config: BackendConfig) => AmplifyDataClient;
+
+export function asAmplifyDataClient(client: BackendClient): AmplifyDataClient {
+  return client as unknown as AmplifyDataClient;
+}
+
+export function createAmplifyBackendClient(config: BackendConfig): BackendClient {
+  return createClient(config.backendUrl, config.publishableKey);
+}
+
+interface WateringRow {
+  id: string;
+  memory_id: string;
+  kind: Watering['kind'];
+  body: string;
+  media_key: string | null;
+  created_at: string;
+}
+
+interface MemoryRow {
+  id: string;
+  garden_id: string;
+  kind: MemoryKind;
+  title_en: string;
+  title_cn: string;
+  body_en: string;
+  body_cn: string;
+  media_key: string | null;
+  bloom_color: string | null;
+  transcript: string | null;
+  transcript_zh: string | null;
+  transcript_en: string | null;
+  is_demo_voice: boolean;
+  author_label: string | null;
+  anchor_id: string;
+  plant_seed: number;
+  planted_at: string;
+  waterings?: WateringRow[] | null;
+}
+
+function mapWateringRow(row: WateringRow): Watering {
+  return {
+    id: row.id,
+    memoryId: row.memory_id,
+    kind: row.kind,
+    body: row.body,
+    mediaKey: row.media_key ?? undefined,
+    createdAt: row.created_at,
+  };
+}
+
+function mapMemoryRow(row: MemoryRow): Memory {
+  const waterings = Array.isArray(row.waterings)
+    ? [...row.waterings]
+        .sort((a, b) => a.created_at.localeCompare(b.created_at))
+        .map(mapWateringRow)
+    : [];
+
+  return {
+    id: row.id,
+    gardenId: row.garden_id,
+    kind: row.kind,
+    titleEn: row.title_en,
+    titleCn: row.title_cn,
+    bodyEn: row.body_en,
+    bodyCn: row.body_cn,
+    mediaKey: row.media_key ?? undefined,
+    bloomColor: row.bloom_color ?? undefined,
+    transcript: row.transcript ?? undefined,
+    transcriptZh: row.transcript_zh ?? undefined,
+    transcriptEn: row.transcript_en ?? undefined,
+    isDemoVoice: row.is_demo_voice ? true : undefined,
+    authorLabel: row.author_label ?? undefined,
+    anchorId: row.anchor_id,
+    plantSeed: row.plant_seed,
+    plantedAt: row.planted_at,
+    waterings,
+  };
+}
+
+export class AmplifyMemoryStore implements MemoryStore {
+  private readonly config: BackendConfig;
+  private client: AmplifyDataClient | null;
+  private readonly clientFactory: AmplifyClientFactory;
+  private cachedGardenId: string | null = null;
+  private gardenIdPromise: Promise<string> | null = null;
+
+  constructor(
+    config: BackendConfig,
+    clientOrFactory?: AmplifyDataClient | AmplifyClientFactory,
+  ) {
+    this.config = config;
+    if (typeof clientOrFactory === 'function') {
+      this.client = null;
+      this.clientFactory = clientOrFactory;
+    } else if (clientOrFactory) {
+      this.client = clientOrFactory;
+      this.clientFactory = () => clientOrFactory;
+    } else {
+      this.client = null;
+      this.clientFactory = (cfg) => asAmplifyDataClient(createAmplifyBackendClient(cfg));
+    }
+  }
+
+  private getClient(): AmplifyDataClient {
+    if (!this.client) {
+      this.client = this.clientFactory(this.config);
+    }
+    return this.client;
+  }
+
+  private async resolveGardenId(gardenId?: string): Promise<string> {
+    if (gardenId) return gardenId;
+    if (this.cachedGardenId) return this.cachedGardenId;
+    if (this.gardenIdPromise) return this.gardenIdPromise;
+
+    this.gardenIdPromise = (async () => {
+      const client = this.getClient();
+      const { data, error } = await client
+        .from('gardens')
+        .select('id')
+        .limit(1);
+
+      if (error) {
+        throw new Error(error.message);
+      }
+
+      const rows = Array.isArray(data) ? (data as Array<{ id: string }>) : [];
+      if (rows.length > 0) {
+        this.cachedGardenId = rows[0].id;
+        return this.cachedGardenId;
+      }
+
+      const { data: created, error: insertError } = await client
+        .from('gardens')
+        .insert({ name: 'My Garden' })
+        .select('id')
+        .single();
+
+      if (insertError) {
+        throw new Error(insertError.message);
+      }
+
+      const createdGarden = created as { id: string } | null;
+      if (!createdGarden?.id) {
+        throw new Error('Failed to create default garden');
+      }
+
+      this.cachedGardenId = createdGarden.id;
+      return this.cachedGardenId;
+    })().catch((err) => {
+      this.gardenIdPromise = null;
+      throw err;
+    });
+
+    return this.gardenIdPromise;
+  }
+
+  async list(gardenId?: string): Promise<Memory[]> {
+    const targetGardenId = await this.resolveGardenId(gardenId);
+    const { data, error } = await this.getClient()
+      .from('memories')
+      .select('*, waterings(*)')
+      .eq('garden_id', targetGardenId)
+      .order('planted_at', { ascending: true });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    const rows = Array.isArray(data) ? (data as MemoryRow[]) : [];
+    return rows.map(mapMemoryRow);
+  }
+
+  async plant(input: NewMemoryInput, gardenId?: string): Promise<Memory> {
+    const normalized = normalizePlantInput(input, createId('mem'));
+    const targetGardenId = await this.resolveGardenId(gardenId);
+
+    const { data, error } = await this.getClient()
+      .from('memories')
+      .insert({
+        garden_id: targetGardenId,
+        kind: input.kind,
+        title_en: normalized.titleEn,
+        title_cn: normalized.titleCn,
+        body_en: normalized.bodyEn,
+        body_cn: normalized.bodyCn,
+        media_key: input.mediaKey ?? null,
+        bloom_color: input.bloomColor ?? null,
+        transcript: normalized.transcript ?? null,
+        author_label: normalized.authorLabel ?? null,
+        anchor_id: input.anchorId,
+        plant_seed: normalized.plantSeed,
+        planted_at: normalized.plantedAt,
+      })
+      .select('*')
+      .single();
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    if (!data) {
+      throw new Error('Failed to plant memory');
+    }
+
+    return mapMemoryRow(data as MemoryRow);
+  }
+
+  async water(
+    memoryId: string,
+    watering: { kind: Watering['kind']; body: string; mediaKey?: string },
+  ): Promise<Memory> {
+    const client = this.getClient();
+    const { error: insertError } = await client
+      .from('waterings')
+      .insert({
+        memory_id: memoryId,
+        kind: watering.kind,
+        body: watering.body.trim(),
+        media_key: watering.mediaKey ?? null,
+      })
+      .select('*')
+      .single();
+
+    if (insertError) {
+      throw new Error(insertError.message);
+    }
+
+    const { data, error: fetchError } = await client
+      .from('memories')
+      .select('*, waterings(*)')
+      .eq('id', memoryId)
+      .single();
+
+    if (fetchError) {
+      throw new Error(fetchError.message);
+    }
+
+    if (!data) {
+      throw new Error(`Memory not found: ${memoryId}`);
+    }
+
+    return mapMemoryRow(data as MemoryRow);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// S3 & Amazon Bedrock TODO stubs (intentionally throw, never fake)
 // ---------------------------------------------------------------------------
 //
-// Wiring plan once the app is deployed (docs/deploy-runbook.md):
-// - AmplifyMemoryStore: `createClient(backendUrl, publishableKey)` from
-//   `@aws-amplifygen3/backend-client-js` (installed by
-//   `aws amplifygen3 local init --type fullstack`), then PostgREST-style
-//   queries against gardens/memories/waterings under the RLS policies in
-//   migrations/20261216000001_init.sql. Requires a signed-in user (email/password).
 // - AmplifyMediaStore: S3 integration (`aws amplifygen3 integration connect
 //   s3 ...`) exposes BUCKET_NAME to SERVER code only, so uploads need a
 //   server endpoint issuing presigned URLs. This static Vite SPA has no
@@ -254,34 +541,6 @@ export class LocalCaptionService implements CaptionService {
 //   bedrock ...`) likewise exposes BEDROCK_MODEL_ID to server code only;
 //   transcription + bilingual captions must run server-side, never with
 //   credentials in the browser. Same server-runtime blocker.
-
-export class AmplifyMemoryStore implements MemoryStore {
-  constructor(private readonly config: BackendConfig) {}
-
-  private notWired(): never {
-    throw new Error(
-      `Not wired yet: AmplifyMemoryStore has backend config (${this.config.backendUrl}) ` +
-        'but the Data API client is not implemented. Install ' +
-        '`@aws-amplifygen3/backend-client-js` via `aws amplifygen3 local init --type fullstack` ' +
-        'and implement list/plant/water against gardens/memories/waterings (see docs/deploy-runbook.md).',
-    );
-  }
-
-  async list(_gardenId?: string): Promise<Memory[]> {
-    this.notWired();
-  }
-
-  async plant(_input: NewMemoryInput, _gardenId?: string): Promise<Memory> {
-    this.notWired();
-  }
-
-  async water(
-    _memoryId: string,
-    _watering: { kind: Watering['kind']; body: string; mediaKey?: string },
-  ): Promise<Memory> {
-    this.notWired();
-  }
-}
 
 export class AmplifyMediaStore implements MediaStore {
   async saveBlob(_blob: Blob, _hintName?: string): Promise<string> {
@@ -323,13 +582,14 @@ export interface GardenStores {
 
 /**
  * Without backend config the garden is fully local-first (fictional demo
- * seed, localStorage). With config, the memory store points at the Amplify
- * backend seam — which still throws "not wired yet" until the Data API
- * client lands, rather than silently pretending cloud sync works.
- * Media/captions stay local until a server runtime exists for the S3 and
- * Bedrock integrations.
+ * seed, localStorage). With config, the memory store targets the Amplify
+ * Data API (gardens/memories/waterings). Media/captions stay local until
+ * a server runtime exists for the S3 and Bedrock integrations.
  */
-export function createGardenStores(config: BackendConfig | null): GardenStores {
+export function createGardenStores(
+  config: BackendConfig | null,
+  clientOrFactory?: AmplifyDataClient | AmplifyClientFactory,
+): GardenStores {
   if (!config) {
     return {
       memoryStore: new LocalMemoryStore(),
@@ -339,7 +599,7 @@ export function createGardenStores(config: BackendConfig | null): GardenStores {
     };
   }
   return {
-    memoryStore: new AmplifyMemoryStore(config),
+    memoryStore: new AmplifyMemoryStore(config, clientOrFactory),
     mediaStore: new LocalMediaStore(),
     captionService: new LocalCaptionService(),
     backendConfigured: true,

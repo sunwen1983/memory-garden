@@ -108,4 +108,34 @@ export const UI_COPY = {
   voiceReady: { en: 'Voice memo attached', zh: '已附上语音' },
   transcriptLabel: { en: 'Transcript / Summary (optional)', zh: '语音文字稿（可选）' },
   authorLabel: { en: 'Who planted this? (optional)', zh: '种植人（可选）' },
+  signIn: { en: 'Sign in', zh: '登录' },
+  signUp: { en: 'Create account', zh: '创建账号' },
+  signOut: { en: 'Sign out', zh: '退出登录' },
+  authEmailLabel: { en: 'Email', zh: '邮箱' },
+  authPasswordLabel: { en: 'Password', zh: '密码' },
+  authNameLabel: { en: 'Display name (optional)', zh: '显示名称（可选）' },
+  authSigningIn: { en: 'Signing in…', zh: '正在登录……' },
+  authSigningUp: { en: 'Creating account…', zh: '正在创建账号……' },
+  authSwitchToSignUp: { en: 'New here? Create an account', zh: '还没有账号？创建一个' },
+  authSwitchToSignIn: { en: 'Already have an account? Sign in', zh: '已有账号？去登录' },
+  authSubtitle: {
+    en: 'Sign in to keep your own private garden synced to AWS Amplify.',
+    zh: '登录后即可将你的私人花园同步至 AWS Amplify。',
+  },
+  authFailed: {
+    en: 'Authentication failed. Please check your details and try again.',
+    zh: '认证失败，请检查输入信息后重试。',
+  },
+  cloudGardenFooter: {
+    en: 'Personal Cloud Garden · Synced via AWS Amplify (photos & voice clips stay local in this preview)',
+    zh: '个人云端花园 · 已通过 AWS Amplify 同步（当前预览版照片与语音仅保存在本地）',
+  },
+  emptyGardenHint: {
+    en: 'Your garden is ready — tap + Plant a Memory or click any stone ring to begin.',
+    zh: '你的花园已准备好——点击「种下记忆」或任意空石环开始栽种。',
+  },
+  cloudLoadFallback: {
+    en: 'Could not reach the cloud backend; showing the demo garden for now.',
+    zh: '暂时无法连接云端花园，先为你展示示例花园。',
+  },
 } as const;

@@ -28,6 +28,7 @@
       "backupRetentionDays": 1
     },
     "auth": {
+      "appName": "Memory Garden",
       "emailAndPassword": { "enabled": true }
     }
   },

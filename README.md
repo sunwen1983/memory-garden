@@ -61,7 +61,7 @@ Vite + React + TypeScript, local-first with clean cloud seams:
 | Domain logic | `src/lib/garden.ts` | Seasons, growth stages, anniversary blooms, seeded RNG, anchors. Pure and unit-tested. |
 | Rendering | `src/lib/plantRenderer.ts` | Watercolor scene + procedural plants, paper substrate, particles. |
 | Demo data | `src/lib/seed.ts` | Fictional Maple Creek family; relative dates so every growth stage and an anniversary bloom show on any day. |
-| Storage seams | `src/lib/storage.ts` | `MemoryStore` / `MediaStore` / `CaptionService` interfaces; local adapters active, Amplify/Bedrock adapters are honest stubs that throw until wired. |
+| Storage & auth seams | `src/lib/storage.ts`, `src/lib/auth.ts` | `MemoryStore` / `MediaStore` / `CaptionService` / `AuthService`; `AmplifyMemoryStore` and `AmplifyAuthService` are wired to the Amplify Gen 3 Data API and BetterAuth via `@aws-amplifygen3/backend-client-js`, while S3/Bedrock adapters remain honest stubs. |
 | Backend config | `src/lib/backendConfig.ts` | Resolves Amplify-injected backend URL + publishable key; absent config = fully local demo. |
 
 ## AWS Amplify (Gen 3)
@@ -87,11 +87,14 @@ and a PostgREST-compatible Data API in one account.
   bill; S3/Bedrock integrations bill separately), rollback, and cleanup:
   [docs/deploy-runbook.md](docs/deploy-runbook.md).
 
-Honest status: the Data API client, S3 media, and Bedrock transcription are
-designed and stubbed, not yet wired — S3/Bedrock integration variables are
-server-only and this static SPA has no server runtime yet. The deployed site
-shows the demo garden via a UI-level local fallback until then. Nothing in
-the codebase fakes a successful cloud call.
+Honest status: email/password sign-in/sign-up, session restore, and
+gardens/memories/waterings CRUD are wired to the Amplify Gen 3 backend via
+`@aws-amplifygen3/backend-client-js`. Signed-out visitors see the fictional
+Maple Creek demo garden locally; signing in switches to the user's private
+RLS-protected Postgres garden. S3 media uploads and Bedrock transcription are
+still roadmap items — their integration variables are server-only and this
+static SPA has no server runtime yet, so `AmplifyMediaStore` and
+`BedrockCaptionService` remain honest throwing stubs while media stays local.
 
 ## Run locally
 

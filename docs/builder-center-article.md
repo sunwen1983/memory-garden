@@ -1,7 +1,8 @@
 # Photos Sit in a Camera Roll. Memories Should Grow Somewhere.
 
-*AWS Amplify Your Ideas — Personal Expression. Live app: [production URL after
-deploy]. Code: [public repo URL after Wen confirms]. Demo video: [link].
+*AWS Amplify Your Ideas — Personal Expression. Live app:
+https://memory-garden-p2wgh3.amplify.app. Code:
+https://github.com/sunwen1983/memory-garden. Demo video: [video link TBD].
 All demo media in screenshots and video is fictional (the Maple Creek demo
 family); no real family photos, voices, or names are used.*
 
@@ -52,7 +53,7 @@ explicit about that distinction, and so was I, after one false start.)
 
 The app is Vite + React + TypeScript, local-first by design: the fictional
 demo garden runs offline with no account, which made art iteration fast.
-Cloud sits behind three seams — `MemoryStore`, `MediaStore`,
+Cloud sits behind four seams — `AuthService`, `MemoryStore`, `MediaStore`,
 `CaptionService` — so swapping local adapters for Amplify ones is a config
 change, not a rewrite. Amplify injects `AMPLIFY_BACKEND_URL` and
 `AMPLIFY_BACKEND_PUBLISHABLE_KEY` into each deployment; for a Vite app you
@@ -75,19 +76,25 @@ Deployment is the part that sold me: `aws amplifygen3 deploy` to preview,
 check the printed URL, then `aws amplifygen3 deploy --env production`.
 Preview and production have separate databases and users, migrations apply
 before the site goes live, and a failed migration rolls back while the last
-good version keeps serving. The Basic plan is $0 and never bills — when an
-allowance runs out, the resource pauses instead of surprising you. (One
-operational note I wrote into my runbook: a Basic backend unused for seven
-days pauses, so resume it before demo day.)
+good version keeps serving.
 
-Honest status, because building on a weeks-old platform deserves it: the
-Data API client, S3 media uploads, and Bedrock transcription are designed
-and stubbed, not yet wired. S3 and Bedrock integrations expose their
-variables to server code only, and this static SPA has no server runtime
-yet — so those adapters throw a clear "not wired yet" instead of faking
-success, and the deployed site falls back to the demo garden at the UI
-level. The seams, schema, RLS, and config are real; the last mile is
-scheduled, not hand-waved.
+**Running cost:** Memory Garden runs on the AWS Amplify Basic plan at
+**$0/month** — when a monthly allowance runs out, the resource pauses instead
+of billing, so there are no surprise charges. (One operational note I wrote
+into my runbook: a Basic backend unused for seven days pauses automatically, so
+resume it before demo day.)
+
+Honest status, because building on a weeks-old platform deserves it: email and
+password sign-in/sign-up, session restore, and garden/memory/watering CRUD are
+wired to the Amplify Gen 3 backend via `@aws-amplifygen3/backend-client-js`.
+Signed-out visitors keep the fictional Maple Creek demo garden locally, and
+signing in switches straight to your private RLS-protected Postgres garden
+(starting empty, never seeded with demo rows). S3 media uploads and Bedrock
+transcription/captioning are still on the roadmap: those integrations expose
+their variables to server code only, and this static SPA has no server runtime
+yet — so `AmplifyMediaStore` and `BedrockCaptionService` stay honest stubs that
+throw "not wired yet" while photos and voice clips remain local in this
+preview.
 
 ## The bilingual layer
 
@@ -109,8 +116,7 @@ watercolor paper — each changed what the app felt like it was for. Procedural
 generation from per-memory seeds gave uniqueness for free. And local-first
 seams let a hackathon demo stay honest about what is cloud and what is not.
 
-Next: wire the Data API client and sign-in, add a server endpoint for S3
-presigned uploads and Bedrock transcription with bilingual summaries, family
-invites with shared plots, and anniversary notifications. After the
-hackathon I plan to keep growing Memory Garden as its own product — gardens
-should not be demos. They should be kept.
+Next: add a server endpoint for S3 presigned media uploads and Bedrock
+transcription with bilingual summaries, family invites with shared plots, and
+anniversary notifications. After the hackathon I plan to keep growing Memory
+Garden as its own product — gardens should not be demos. They should be kept.

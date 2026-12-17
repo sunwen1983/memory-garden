@@ -1,28 +1,114 @@
 import { useEffect, useMemo, useState } from 'react';
+import { AuthModal } from './components/AuthModal';
 import { GardenCanvas } from './components/GardenCanvas';
 import { MemoryDetailPanel } from './components/MemoryDetailPanel';
 import { PlantMemoryModal } from './components/PlantMemoryModal';
 import { SeasonScrubber } from './components/SeasonScrubber';
+import {
+  createAmplifyAuthService,
+  type AuthService,
+  type AuthUser,
+} from './lib/auth';
+import { backendConfigFromImportMeta, type BackendConfig } from './lib/backendConfig';
 import { defaultDemoSeason, formatBilingualDate, seasonFromDate } from './lib/garden';
 import { UI_COPY, pickText } from './lib/i18n';
-import { backendConfigFromImportMeta } from './lib/backendConfig';
-import { createGardenStores, type GardenStores } from './lib/storage';
+import {
+  AmplifyMemoryStore,
+  LocalCaptionService,
+  LocalMediaStore,
+  LocalMemoryStore,
+  asAmplifyDataClient,
+  createAmplifyBackendClient,
+  type MemoryStore,
+} from './lib/storage';
 import type { LocaleMode, Memory, NewMemoryInput, PlantAnchor, Season } from './types';
 
 export const DEFAULT_LOCALE: LocaleMode = 'en';
+
+export interface AppProps {
+  backendConfig?: BackendConfig | null;
+  initialUser?: AuthUser | null;
+  authService?: AuthService | null;
+}
+
+export async function restoreSessionUser(authService: AuthService): Promise<AuthUser | null> {
+  try {
+    return await authService.getUser();
+  } catch {
+    return null;
+  }
+}
+
+export async function loadGardenMemories(
+  primaryStore: MemoryStore,
+  fallbackStore: MemoryStore,
+  isCloud: boolean,
+): Promise<{ memories: Memory[]; usedFallback: boolean }> {
+  try {
+    const memories = await primaryStore.list();
+    return { memories, usedFallback: false };
+  } catch {
+    if (!isCloud) {
+      return { memories: [], usedFallback: false };
+    }
+    const memories = await fallbackStore.list();
+    return { memories, usedFallback: true };
+  }
+}
 
 function isLocalDusk(now: Date): boolean {
   const hour = now.getHours();
   return hour >= 18 || hour < 6;
 }
 
-export function App() {
-  // Config-only swap: Amplify backend when deployed with backend config,
-  // local-first demo garden otherwise (see src/lib/backendConfig.ts).
-  const [stores, setStores] = useState<GardenStores>(() =>
-    createGardenStores(backendConfigFromImportMeta()),
+export function App({
+  backendConfig: injectedBackendConfig,
+  initialUser = null,
+  authService: injectedAuthService,
+}: AppProps) {
+  const backendConfig = useMemo(
+    () => (injectedBackendConfig === undefined ? backendConfigFromImportMeta() : injectedBackendConfig),
+    [injectedBackendConfig],
   );
-  const { memoryStore, mediaStore, captionService } = stores;
+
+  // Single shared BackendClient so auth session JWT automatically authorizes Data API calls.
+  const backendRuntime = useMemo(() => {
+    if (!backendConfig) return null;
+    if (injectedAuthService !== undefined) {
+      return {
+        authService: injectedAuthService,
+        createCloudMemoryStore: () => new AmplifyMemoryStore(backendConfig),
+      };
+    }
+    try {
+      const client = createAmplifyBackendClient(backendConfig);
+      return {
+        authService: createAmplifyAuthService(client),
+        createCloudMemoryStore: () =>
+          new AmplifyMemoryStore(backendConfig, asAmplifyDataClient(client)),
+      };
+    } catch {
+      return null;
+    }
+  }, [backendConfig, injectedAuthService]);
+
+  const authService = backendRuntime?.authService ?? null;
+  const localMemoryStore = useMemo(() => new LocalMemoryStore(), []);
+  const mediaStore = useMemo(() => new LocalMediaStore(), []);
+  const captionService = useMemo(() => new LocalCaptionService(), []);
+
+  const [user, setUser] = useState<AuthUser | null>(initialUser);
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  const [cloudFallback, setCloudFallback] = useState(false);
+
+  const cloudMemoryStore = useMemo(() => {
+    if (!backendRuntime || !user) return null;
+    return backendRuntime.createCloudMemoryStore();
+  }, [backendRuntime, user?.id]);
+
+  const isUsingCloud = Boolean(cloudMemoryStore && !cloudFallback);
+  const activeMemoryStore: MemoryStore = isUsingCloud ? cloudMemoryStore! : localMemoryStore;
 
   const today = useMemo(() => new Date(), []);
   const todaySeason = useMemo(() => seasonFromDate(today, 'north'), [today]);
@@ -39,25 +125,58 @@ export function App() {
   const [recentPlantedIds, setRecentPlantedIds] = useState<Map<string, number>>(() => new Map());
   const [recentWateredIds, setRecentWateredIds] = useState<Map<string, number>>(() => new Map());
 
+  // Restore session on mount and stay in sync with SDK auth-state changes.
+  useEffect(() => {
+    if (!authService) return;
+    let cancelled = false;
+
+    restoreSessionUser(authService).then((restored) => {
+      if (cancelled || !restored) return;
+      setUser((prev) =>
+        prev && prev.id === restored.id && prev.email === restored.email ? prev : restored,
+      );
+    });
+
+    const unsubscribe = authService.onAuthStateChange((nextUser) => {
+      if (cancelled) return;
+      setUser((prev) =>
+        prev?.id === nextUser?.id && prev?.email === nextUser?.email ? prev : nextUser,
+      );
+    });
+
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [authService]);
+
+  // Load memories whenever the active store (demo vs signed-in cloud garden) changes.
   useEffect(() => {
     let cancelled = false;
-    memoryStore
-      .list()
-      .then((loaded) => {
-        if (!cancelled) setMemories(loaded);
-      })
-      .catch(() => {
-        // Backend configured but Data API client not wired yet: fall back to
-        // the local demo garden so the deployed site always shows a garden.
-        // The stub itself still throws honestly; this is a UI-level fallback.
-        if (!cancelled && stores.backendConfigured) {
-          setStores(createGardenStores(null));
+    const targetStore = cloudMemoryStore ?? localMemoryStore;
+    const targetIsCloud = Boolean(cloudMemoryStore);
+
+    setMemories([]);
+    setSelectedMemoryId(null);
+    if (targetIsCloud) {
+      setCloudFallback(false);
+    }
+
+    loadGardenMemories(targetStore, localMemoryStore, targetIsCloud).then(
+      ({ memories: loaded, usedFallback }) => {
+        if (cancelled) return;
+        setMemories(loaded);
+        if (usedFallback) {
+          setUser(null);
+          setCloudFallback(true);
         }
-      });
+      },
+    );
+
     return () => {
       cancelled = true;
     };
-  }, [memoryStore, stores.backendConfigured]);
+  }, [cloudMemoryStore, localMemoryStore]);
 
   const occupiedAnchorIds = useMemo(
     () => new Set(memories.map((m) => m.anchorId)),
@@ -81,23 +200,44 @@ export function App() {
   };
 
   const handlePlant = async (input: NewMemoryInput) => {
-    const planted = await memoryStore.plant(input);
+    const planted = await activeMemoryStore.plant(input);
     setMemories((prev) => [...prev, planted]);
     recordTimestamp(setRecentPlantedIds, planted.id);
     setSelectedMemoryId(planted.id);
   };
 
   const handleWater = async (memoryId: string, note: string) => {
-    const updated = await memoryStore.water(memoryId, { kind: 'note', body: note });
+    const updated = await activeMemoryStore.water(memoryId, { kind: 'note', body: note });
     setMemories((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
     recordTimestamp(setRecentWateredIds, memoryId);
   };
 
   const handleResetDemo = async () => {
-    if (!memoryStore.resetDemo) return;
-    const reset = await memoryStore.resetDemo();
+    if (!activeMemoryStore.resetDemo) return;
+    const reset = await activeMemoryStore.resetDemo();
     setMemories(reset);
     setSelectedMemoryId(null);
+  };
+
+  const handleSignOut = async () => {
+    if (!authService || signingOut) return;
+    setSigningOut(true);
+    try {
+      await authService.signOut();
+    } catch {
+      // Return to the demo garden even if the remote session was already expired.
+    } finally {
+      setUser(null);
+      setCloudFallback(false);
+      setSelectedMemoryId(null);
+      setSigningOut(false);
+    }
+  };
+
+  const handleAuthenticated = (nextUser: AuthUser) => {
+    setCloudFallback(false);
+    setSelectedMemoryId(null);
+    setUser(nextUser);
   };
 
   const handleSelectSeason = (nextSeason: Season) => {
@@ -110,6 +250,8 @@ export function App() {
     setIsToday(true);
     setDusk(isLocalDusk(new Date()));
   };
+
+  const showEmptyCloudHint = isUsingCloud && memories.length === 0;
 
   return (
     <div className="app-shell">
@@ -130,6 +272,34 @@ export function App() {
           >
             + {pickText(UI_COPY.plantMemory, locale)}
           </button>
+
+          {authService && (
+            <div className="auth-controls">
+              {user ? (
+                <>
+                  <span className="auth-user-email" title={user.email}>
+                    {user.email}
+                  </span>
+                  <button
+                    type="button"
+                    className="secondary-btn auth-btn"
+                    disabled={signingOut}
+                    onClick={handleSignOut}
+                  >
+                    {pickText(UI_COPY.signOut, locale)}
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="secondary-btn auth-btn"
+                  onClick={() => setAuthModalOpen(true)}
+                >
+                  {pickText(UI_COPY.signIn, locale)}
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="locale-toggle" role="group" aria-label="Language toggle">
             {(
@@ -186,7 +356,11 @@ export function App() {
         <div className="garden-date-chip">
           <span>{formatBilingualDate(today, locale)}</span>
           <span className="hint-separator">·</span>
-          <span>{pickText(UI_COPY.tapHint, locale)}</span>
+          <span>
+            {showEmptyCloudHint
+              ? pickText(UI_COPY.emptyGardenHint, locale)
+              : pickText(UI_COPY.tapHint, locale)}
+          </span>
         </div>
 
         <MemoryDetailPanel
@@ -200,10 +374,18 @@ export function App() {
       </main>
 
       <footer className="demo-footer">
-        <span>{pickText(UI_COPY.demoFooter, locale)}</span>
-        <button type="button" className="footer-reset" onClick={handleResetDemo}>
-          {pickText(UI_COPY.resetDemo, locale)}
-        </button>
+        <span>
+          {isUsingCloud
+            ? pickText(UI_COPY.cloudGardenFooter, locale)
+            : cloudFallback
+              ? pickText(UI_COPY.cloudLoadFallback, locale)
+              : pickText(UI_COPY.demoFooter, locale)}
+        </span>
+        {!isUsingCloud && activeMemoryStore.resetDemo && (
+          <button type="button" className="footer-reset" onClick={handleResetDemo}>
+            {pickText(UI_COPY.resetDemo, locale)}
+          </button>
+        )}
       </footer>
 
       <PlantMemoryModal
@@ -216,6 +398,16 @@ export function App() {
         onClose={() => setPlantModalOpen(false)}
         onPlant={handlePlant}
       />
+
+      {authService && (
+        <AuthModal
+          open={authModalOpen}
+          locale={locale}
+          authService={authService}
+          onClose={() => setAuthModalOpen(false)}
+          onAuthenticated={handleAuthenticated}
+        />
+      )}
     </div>
   );
 }
