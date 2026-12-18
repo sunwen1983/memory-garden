@@ -94,6 +94,33 @@ class PlantSpriteAssetIntegrityTest(unittest.TestCase):
                     f"{name} is off-center horizontally (offset={center_offset:.2f})",
                 )
 
+    def test_tree_flourishing_has_expansive_canopy_and_slimmer_trunk(self) -> None:
+        with Image.open(PLANTS_DIR / "tree-flourishing.webp") as im:
+            arr = np.array(im.convert("RGBA"), dtype=np.float32)
+
+        alpha = arr[:, :, 3]
+        lum = 0.299 * arr[:, :, 0] + 0.587 * arr[:, :, 1] + 0.114 * arr[:, :, 2]
+        subj = (alpha > 60.0) & (lum < 225.0)
+        ys, xs = np.where(subj)
+        y0, y1 = int(ys.min()), int(ys.max())
+        x0, x1 = int(xs.min()), int(xs.max())
+        subj_h = y1 - y0 + 1
+        subj_w = x1 - x0 + 1
+
+        # Canopy band (25%-55% height) should be expansive hero; trunk waist (72%-86% height) much slimmer
+        canopy_rows = subj[y0 + int(subj_h * 0.25) : y0 + int(subj_h * 0.55), :]
+        trunk_rows = subj[y0 + int(subj_h * 0.72) : y0 + int(subj_h * 0.86), :]
+        canopy_widths = [int(np.where(r)[0][-1] - np.where(r)[0][0] + 1) for r in canopy_rows if r.any()]
+        canopy_px = float(np.median([int(r.sum()) for r in canopy_rows]))
+        trunk_px = float(np.median([int(r.sum()) for r in trunk_rows]))
+
+        self.assertGreaterEqual(float(np.median(canopy_widths)) / subj_w, 0.75)
+        self.assertLessEqual(
+            trunk_px / max(1.0, canopy_px),
+            0.20,
+            f"tree-flourishing trunk is too thick relative to canopy ({trunk_px:.1f}/{canopy_px:.1f})",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

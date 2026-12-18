@@ -73,7 +73,7 @@ const FALLBACK_ASPECT_BY_KEY: Readonly<Record<PlantSpriteKey, number>> = {
   'grass-flourishing': 324 / 512,
   'tree-young': 213 / 295,
   'tree-mature': 349 / 368,
-  'tree-flourishing': 640 / 373,
+  'tree-flourishing': 640 / 538,
   'herb-young': 163 / 197,
   'herb-mature': 337 / 324,
   'herb-flourishing': 445 / 483,
@@ -211,9 +211,6 @@ export interface PlantSpriteFilterParams {
 export interface PlantSpriteOverlayParams {
   tintRgb: readonly [number, number, number];
   tintAlpha: number;
-  blossomAlpha: number;
-  sunlitAlpha: number;
-  amberAlpha: number;
   snowAlpha: number;
 }
 
@@ -240,20 +237,20 @@ function buildSeasonalTreatment(
 
 const SEASONAL_PLANT_SPRITE_TREATMENTS: Readonly<Record<Season, SeasonalPlantSpriteTreatment>> = {
   spring: buildSeasonalTreatment(
-    { sepia: 0.08, hueRotateDeg: -8, saturate: 1.08, brightness: 1.06, contrast: 0.98 },
-    { tintRgb: [246, 178, 198], tintAlpha: 0.24, blossomAlpha: 0.78, sunlitAlpha: 0, amberAlpha: 0, snowAlpha: 0 },
+    { sepia: 0.04, hueRotateDeg: -4, saturate: 1.04, brightness: 1.04, contrast: 0.99 },
+    { tintRgb: [246, 206, 214], tintAlpha: 0.12, snowAlpha: 0 },
   ),
   summer: buildSeasonalTreatment(
-    { sepia: 0, hueRotateDeg: -4, saturate: 1.24, brightness: 1.01, contrast: 1.05 },
-    { tintRgb: [92, 168, 78], tintAlpha: 0.16, blossomAlpha: 0, sunlitAlpha: 0.52, amberAlpha: 0, snowAlpha: 0 },
+    { sepia: 0, hueRotateDeg: -2, saturate: 1.14, brightness: 1.0, contrast: 1.03 },
+    { tintRgb: [116, 174, 92], tintAlpha: 0.1, snowAlpha: 0 },
   ),
   autumn: buildSeasonalTreatment(
-    { sepia: 0.62, hueRotateDeg: -26, saturate: 1.58, brightness: 0.95, contrast: 1.04 },
-    { tintRgb: [212, 108, 42], tintAlpha: 0.28, blossomAlpha: 0, sunlitAlpha: 0, amberAlpha: 0.82, snowAlpha: 0 },
+    { sepia: 0.55, hueRotateDeg: -14, saturate: 1.36, brightness: 0.97, contrast: 1.03 },
+    { tintRgb: [218, 134, 58], tintAlpha: 0.16, snowAlpha: 0 },
   ),
   winter: buildSeasonalTreatment(
-    { sepia: 0.06, hueRotateDeg: 24, saturate: 0.32, brightness: 1.14, contrast: 0.93 },
-    { tintRgb: [232, 240, 250], tintAlpha: 0.32, blossomAlpha: 0, sunlitAlpha: 0, amberAlpha: 0, snowAlpha: 0.86 },
+    { sepia: 0.06, hueRotateDeg: 18, saturate: 0.42, brightness: 1.07, contrast: 0.96 },
+    { tintRgb: [220, 232, 246], tintAlpha: 0.16, snowAlpha: 0.78 },
   ),
 };
 
@@ -294,9 +291,6 @@ export function resolveSeasonalPlantSpriteTreatment(
       Math.round(lerp(from.overlay.tintRgb[2], to.overlay.tintRgb[2], t)),
     ],
     tintAlpha: lerp(from.overlay.tintAlpha, to.overlay.tintAlpha, t),
-    blossomAlpha: lerp(from.overlay.blossomAlpha, to.overlay.blossomAlpha, t),
-    sunlitAlpha: lerp(from.overlay.sunlitAlpha, to.overlay.sunlitAlpha, t),
-    amberAlpha: lerp(from.overlay.amberAlpha, to.overlay.amberAlpha, t),
     snowAlpha: lerp(from.overlay.snowAlpha, to.overlay.snowAlpha, t),
   };
 

@@ -113,7 +113,7 @@ describe('plantSprites mapping & reachability', () => {
       { kind: 'voice', stage: 3, key: 'grass-flourishing', width: 324, height: 512 },
       { kind: 'milestone', stage: 1, key: 'tree-young', width: 213, height: 295 },
       { kind: 'milestone', stage: 2, key: 'tree-mature', width: 349, height: 368 },
-      { kind: 'milestone', stage: 3, key: 'tree-flourishing', width: 640, height: 373 },
+      { kind: 'milestone', stage: 3, key: 'tree-flourishing', width: 640, height: 538 },
       { kind: 'note', stage: 1, key: 'herb-young', width: 163, height: 197 },
       { kind: 'note', stage: 2, key: 'herb-mature', width: 337, height: 324 },
       { kind: 'note', stage: 3, key: 'herb-flourishing', width: 445, height: 483 },
@@ -400,37 +400,49 @@ describe('resolveSeasonalPlantSpriteTreatment', () => {
       expect(treatment.cssFilter).toMatch(/contrast\(/);
     }
 
-    // Spring: blossom pink tint overlay + blossom accent active
+    // Unified style across all 4 seasons: subtle tint wash only (no solid spot-overlay alphas), plus winter snow
+    for (const [name, treatment] of [
+      ['spring', spring],
+      ['summer', summer],
+      ['autumn', autumn],
+      ['winter', winter],
+    ] as const) {
+      expect(treatment.overlay.tintAlpha, `${name} tintAlpha should stay subtle`).toBeGreaterThanOrEqual(0.06);
+      expect(treatment.overlay.tintAlpha, `${name} tintAlpha should stay subtle`).toBeLessThanOrEqual(0.2);
+      const overlayRecord = treatment.overlay as unknown as Record<string, unknown>;
+      expect(overlayRecord.blossomAlpha, `${name} must not expose spot blossomAlpha`).toBeUndefined();
+      expect(overlayRecord.sunlitAlpha, `${name} must not expose spot sunlitAlpha`).toBeUndefined();
+      expect(overlayRecord.amberAlpha, `${name} must not expose spot amberAlpha`).toBeUndefined();
+    }
+
+    // Spring: subtle warm blossom tint, no snow
     expect(spring.overlay.tintRgb[0]).toBeGreaterThan(225);
     expect(spring.overlay.tintRgb[2]).toBeGreaterThan(spring.overlay.tintRgb[1]);
-    expect(spring.overlay.blossomAlpha).toBeGreaterThan(0.5);
-    expect(spring.overlay.amberAlpha).toBe(0);
     expect(spring.overlay.snowAlpha).toBe(0);
 
-    // Summer: vibrant lush green (no sepia wash, elevated saturation, green tint overlay)
+    // Summer: vibrant lush green (no sepia wash, elevated saturation, subtle green tint), no snow
     expect(summer.filter.sepia).toBe(0);
-    expect(summer.filter.saturate).toBeGreaterThan(1.15);
-    expect(summer.overlay.tintRgb[1]).toBeGreaterThan(summer.overlay.tintRgb[0] + 40);
-    expect(summer.overlay.tintRgb[1]).toBeGreaterThan(summer.overlay.tintRgb[2] + 40);
-    expect(summer.overlay.sunlitAlpha).toBeGreaterThan(0.35);
-    expect(summer.overlay.blossomAlpha).toBe(0);
+    expect(summer.filter.saturate).toBeGreaterThan(1.08);
+    expect(summer.overlay.tintRgb[1]).toBeGreaterThan(summer.overlay.tintRgb[0] + 35);
+    expect(summer.overlay.tintRgb[1]).toBeGreaterThan(summer.overlay.tintRgb[2] + 35);
     expect(summer.overlay.snowAlpha).toBe(0);
 
-    // Autumn: strong amber/rust shift (high sepia + negative hue-rotate + warm rust tint)
-    expect(autumn.filter.sepia).toBeGreaterThanOrEqual(0.5);
-    expect(autumn.filter.hueRotateDeg).toBeLessThanOrEqual(-18);
-    expect(autumn.filter.saturate).toBeGreaterThan(1.3);
+    // Autumn: warm golden-amber shift (moderate sepia + gentle negative hue-rotate, avoiding salmon-pink)
+    expect(autumn.filter.sepia).toBeGreaterThanOrEqual(0.45);
+    expect(autumn.filter.hueRotateDeg).toBeLessThanOrEqual(-10);
+    expect(autumn.filter.hueRotateDeg).toBeGreaterThanOrEqual(-18);
+    expect(autumn.filter.saturate).toBeGreaterThan(1.2);
     expect(autumn.overlay.tintRgb[0]).toBeGreaterThan(190);
-    expect(autumn.overlay.tintRgb[0]).toBeGreaterThan(autumn.overlay.tintRgb[1] + 60);
-    expect(autumn.overlay.tintRgb[2]).toBeLessThan(70);
-    expect(autumn.overlay.amberAlpha).toBeGreaterThan(0.5);
+    expect(autumn.overlay.tintRgb[0]).toBeGreaterThan(autumn.overlay.tintRgb[1] + 50);
+    expect(autumn.overlay.tintRgb[2]).toBeLessThan(80);
+    expect(autumn.overlay.snowAlpha).toBe(0);
 
-    // Winter: strongly desaturated & lifted frost/snow brightness + cool snow overlay
-    expect(winter.filter.saturate).toBeLessThanOrEqual(0.42);
-    expect(winter.filter.brightness).toBeGreaterThanOrEqual(1.1);
+    // Winter: desaturated frosted cool tint + snow dusting alpha active
+    expect(winter.filter.saturate).toBeLessThanOrEqual(0.48);
+    expect(winter.filter.brightness).toBeGreaterThanOrEqual(1.04);
     expect(winter.overlay.tintRgb[2]).toBeGreaterThanOrEqual(winter.overlay.tintRgb[1]);
     expect(winter.overlay.tintRgb[1]).toBeGreaterThanOrEqual(winter.overlay.tintRgb[0]);
-    expect(winter.overlay.tintRgb[0]).toBeGreaterThanOrEqual(220);
+    expect(winter.overlay.tintRgb[0]).toBeGreaterThanOrEqual(210);
     expect(winter.overlay.snowAlpha).toBeGreaterThan(0.6);
 
     // Smooth transition from spring -> winter: monotonic midpoint interpolation
@@ -443,8 +455,8 @@ describe('resolveSeasonalPlantSpriteTreatment', () => {
     expect(atEnd.filter.saturate).toBeCloseTo(winter.filter.saturate, 3);
     expect(atMid.filter.saturate).toBeLessThan(spring.filter.saturate);
     expect(atMid.filter.saturate).toBeGreaterThan(winter.filter.saturate);
-    expect(atMid.overlay.blossomAlpha).toBeGreaterThan(0.1);
     expect(atMid.overlay.snowAlpha).toBeGreaterThan(0.1);
+    expect(atMid.overlay.snowAlpha).toBeLessThan(winter.overlay.snowAlpha - 0.1);
     expect(atMid.cssFilter).not.toBe(spring.cssFilter);
     expect(atMid.cssFilter).not.toBe(winter.cssFilter);
 
@@ -452,7 +464,6 @@ describe('resolveSeasonalPlantSpriteTreatment', () => {
     const reduced = resolveSeasonalPlantSpriteTreatment('winter', transition, 1180, true);
     expect(reduced.cssFilter).toBe(winter.cssFilter);
     expect(reduced.overlay.snowAlpha).toBeCloseTo(winter.overlay.snowAlpha, 4);
-    expect(reduced.overlay.blossomAlpha).toBe(0);
 
     // Stale transition (pointing to an older season before effect syncs) never overrides requested season
     const stale = resolveSeasonalPlantSpriteTreatment(
@@ -462,6 +473,6 @@ describe('resolveSeasonalPlantSpriteTreatment', () => {
       false,
     );
     expect(stale.cssFilter).toBe(autumn.cssFilter);
-    expect(stale.overlay.amberAlpha).toBeCloseTo(autumn.overlay.amberAlpha, 4);
+    expect(stale.overlay.tintAlpha).toBeCloseTo(autumn.overlay.tintAlpha, 4);
   });
 });

@@ -5765,48 +5765,46 @@ function buildPlantContourGlowFilter(plant: PlantDrawContext): string {
     ? 0
     : Math.sin((timeSec * Math.PI * 2) / BREATHING_GLOW_PERIOD_SEC + phase);
   const sizeScale = Math.max(0.45, Math.min(1.45, scale * 0.52));
+  const scaleFactor = 0.72 + sizeScale * 0.34;
   const specialBoost = anniversary ? 1 : inPlantedSeason || stage === 4 ? 0.35 : 0;
 
-  // Subtle warm-gold contour highlight + gentle breathing outer rim following the sprite alpha shape
-  const innerBlurBase = isSelected ? 3.8 : isHovered ? 2.8 : 1.5 + specialBoost * 0.4;
-  const outerBlurBase = isSelected ? 12.0 : isHovered ? 8.5 : 4.8 + specialBoost * 1.2;
-  const innerBlur = Math.max(1.0, innerBlurBase * sizeScale * (1 + breath * 0.16));
-  const outerBlur = Math.max(2.5, outerBlurBase * sizeScale * (1 + breath * 0.22));
+  // Stacked cardinal alpha-contour drop-shadows trace the botanical silhouette in warm gold,
+  // paired with a tightly reduced soft rim (avoiding a wide diffuse halo blob).
+  const offsetBase = isSelected ? 2.2 : isHovered ? 1.75 : 1.15 + specialBoost * 0.22;
+  const edgeBlurBase = isSelected ? 1.45 : isHovered ? 1.15 : 0.8 + specialBoost * 0.15;
+  const rimBlurBase = isSelected ? 7.2 : isHovered ? 5.2 : 2.8 + specialBoost * 0.45;
 
-  const innerAlphaBase = isSelected
-    ? Math.min(0.6, halo.hoverAlpha * 0.94)
-    : isHovered
-      ? Math.min(0.48, halo.hoverAlpha * 0.72)
-      : Math.min(0.3, halo.restAlpha * 0.74 + specialBoost * 0.05);
-  const outerAlphaBase = isSelected
-    ? Math.min(0.42, halo.hoverAlpha * 0.64)
-    : isHovered
-      ? Math.min(0.32, halo.hoverAlpha * 0.46)
-      : Math.min(0.2, halo.restAlpha * 0.44 + specialBoost * 0.04);
-
-  const innerAlpha = Math.max(
-    0.14,
-    Math.min(0.64, innerAlphaBase + breath * (isHovered || isSelected ? 0.04 : 0.055)),
+  const offsetPx = Math.max(0.85, Math.min(2.6, offsetBase * scaleFactor * (1 + breath * 0.18)));
+  const edgeBlur = Math.max(
+    0.55,
+    Math.min(2.0, edgeBlurBase * (0.75 + sizeScale * 0.28) * (1 + breath * 0.16)),
   );
-  const outerAlpha = Math.max(
-    0.08,
-    Math.min(0.46, outerAlphaBase + breath * (isHovered || isSelected ? 0.04 : 0.04)),
+  const rimBlur = Math.max(1.8, Math.min(9.0, rimBlurBase * scaleFactor * (1 + breath * 0.22)));
+
+  const outlineAlphaBase = isSelected ? 0.86 : isHovered ? 0.72 : 0.52 + specialBoost * 0.08;
+  const rimAlphaBase = isSelected ? 0.42 : isHovered ? 0.32 : 0.2 + specialBoost * 0.04;
+
+  const outlineAlpha = Math.max(
+    0.38,
+    Math.min(0.92, outlineAlphaBase + breath * (isHovered || isSelected ? 0.06 : 0.11)),
+  );
+  const rimAlpha = Math.max(
+    0.12,
+    Math.min(0.46, rimAlphaBase + breath * (isHovered || isSelected ? 0.04 : 0.05)),
   );
 
-  const innerColor = hexToRgba(halo.glowColor, innerAlpha);
-  const outerColor = hexToRgba(halo.glowColor, outerAlpha);
+  const o = offsetPx.toFixed(2);
+  const b = edgeBlur.toFixed(2);
+  const outlineColor = hexToRgba(halo.glowColor, outlineAlpha);
+  const rimColor = hexToRgba(halo.glowColor, rimAlpha);
 
-  if (isHovered || isSelected) {
-    const bloomBlur = Math.max(6, (isSelected ? 16.5 : 12.5) * sizeScale * (1 + breath * 0.14));
-    const bloomAlpha = Math.min(
-      0.34,
-      (isSelected ? halo.hoverAlpha * 0.44 : halo.hoverAlpha * 0.28) + breath * 0.03,
-    );
-    const bloomColor = hexToRgba(halo.groundLightColor, bloomAlpha);
-    return `drop-shadow(0px 0px ${innerBlur.toFixed(2)}px ${innerColor}) drop-shadow(0px 0px ${outerBlur.toFixed(2)}px ${outerColor}) drop-shadow(0px 0px ${bloomBlur.toFixed(2)}px ${bloomColor})`;
-  }
-
-  return `drop-shadow(0px 0px ${innerBlur.toFixed(2)}px ${innerColor}) drop-shadow(0px 0px ${outerBlur.toFixed(2)}px ${outerColor})`;
+  return (
+    `drop-shadow(${o}px 0px ${b}px ${outlineColor}) ` +
+    `drop-shadow(-${o}px 0px ${b}px ${outlineColor}) ` +
+    `drop-shadow(0px ${o}px ${b}px ${outlineColor}) ` +
+    `drop-shadow(0px -${o}px ${b}px ${outlineColor}) ` +
+    `drop-shadow(0px 0px ${rimBlur.toFixed(2)}px ${rimColor})`
+  );
 }
 
 function drawAnniversarySparkles(
@@ -5864,170 +5862,147 @@ function drawWateringFeedback(
   ctx.restore();
 }
 
+let plantScratchDocument: Document | null = null;
 let plantOverlayScratchCanvas: HTMLCanvasElement | null = null;
+let plantSnowScratchCanvas: HTMLCanvasElement | null = null;
 
-function getPlantOverlayScratchCanvas(
+function prepareScratchCanvas(
+  existing: HTMLCanvasElement | null,
   width: number,
   height: number,
 ): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
   if (typeof document === 'undefined') return null;
-  if (!plantOverlayScratchCanvas) {
-    plantOverlayScratchCanvas = document.createElement('canvas');
-  }
+  const canvas = existing ?? document.createElement('canvas');
   const w = Math.max(2, Math.ceil(width));
   const h = Math.max(2, Math.ceil(height));
-  if (plantOverlayScratchCanvas.width !== w) plantOverlayScratchCanvas.width = w;
-  if (plantOverlayScratchCanvas.height !== h) plantOverlayScratchCanvas.height = h;
-  const scratchCtx = plantOverlayScratchCanvas.getContext('2d');
+  if (canvas.width !== w) canvas.width = w;
+  if (canvas.height !== h) canvas.height = h;
+  const scratchCtx = canvas.getContext('2d');
   if (!scratchCtx) return null;
   scratchCtx.clearRect(0, 0, w, h);
-  return { canvas: plantOverlayScratchCanvas, ctx: scratchCtx };
+  return { canvas, ctx: scratchCtx };
 }
 
-function drawPolarCanopyDabs(
-  ctx: CanvasRenderingContext2D,
-  rng: () => number,
-  count: number,
-  canopyCy: number,
-  canopyRx: number,
-  canopyRy: number,
-  baseDotR: number,
-  yOffset: number,
-  alphaScale: number,
-  primaryRgb: string,
-  altRgb: string,
-  altEvery: number,
-): void {
-  ctx.save();
-  for (let i = 0; i < count; i += 1) {
-    const angle = rng() * Math.PI * 2;
-    const dist = 0.14 + rng() * 0.72;
-    const px = Math.cos(angle) * canopyRx * dist * 0.88;
-    const py = canopyCy + Math.sin(angle) * canopyRy * dist * 0.85 + yOffset;
-    const pr = baseDotR * (0.75 + rng() * 0.75);
-    const a = alphaScale * (0.42 + rng() * 0.3);
-    const rgb = i % altEvery === 0 ? altRgb : primaryRgb;
-    ctx.fillStyle = `rgba(${rgb}, ${a.toFixed(3)})`;
-    ctx.beginPath();
-    ctx.ellipse(px, py, pr * 1.18, pr * 0.76, rng() * Math.PI, 0, Math.PI * 2);
-    ctx.fill();
+function getPlantScratchCanvases(
+  width: number,
+  height: number,
+  needSnowCanvas: boolean,
+): {
+  overlay: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D };
+  snow: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null;
+} | null {
+  if (typeof document === 'undefined') return null;
+  if (plantScratchDocument !== document) {
+    plantScratchDocument = document;
+    plantOverlayScratchCanvas = null;
+    plantSnowScratchCanvas = null;
   }
-  ctx.restore();
+  const overlay = prepareScratchCanvas(plantOverlayScratchCanvas, width, height);
+  if (!overlay) return null;
+  plantOverlayScratchCanvas = overlay.canvas;
+
+  let snow: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  if (needSnowCanvas) {
+    snow = prepareScratchCanvas(plantSnowScratchCanvas, width, height);
+    if (snow) {
+      plantSnowScratchCanvas = snow.canvas;
+    }
+  }
+  return { overlay, snow };
 }
 
-function drawPlantSeasonalOverlay(
+function drawPlantSeasonalTintWash(
   ctx: CanvasRenderingContext2D,
   plant: PlantDrawContext,
   layout: PlantSpriteLayout,
 ): void {
-  const { seed, stage, kind, seasonalTreatment: treatment } = plant;
+  const { stage, kind, seasonalTreatment: treatment } = plant;
   const { dw, dh } = layout;
   const { overlay } = treatment;
+  if (overlay.tintAlpha <= 0.01) return;
+
   const canopyCy = kind === 'voice' || stage === 0 ? -dh * 0.52 : -dh * 0.58;
   const canopyRx = Math.max(6, dw * 0.34);
   const canopyRy = Math.max(6, dh * 0.32);
+  const [r, g, b] = overlay.tintRgb;
+  const washR = Math.max(6, Math.min(dw, dh) * 0.38);
 
-  // 1. Soft feathered seasonal tint wash inside the sprite canopy (fades smoothly to alpha 0)
-  if (overlay.tintAlpha > 0.01) {
-    const [r, g, b] = overlay.tintRgb;
-    const washR = Math.max(6, Math.min(dw, dh) * 0.38);
-    ctx.save();
-    ctx.translate(0, canopyCy);
-    ctx.scale(canopyRx / washR, canopyRy / washR);
-    const washGrad = ctx.createRadialGradient(0, 0, washR * 0.08, 0, 0, washR);
-    washGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${overlay.tintAlpha.toFixed(3)})`);
-    washGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(overlay.tintAlpha * 0.44).toFixed(3)})`);
-    washGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
-    ctx.fillStyle = washGrad;
-    ctx.beginPath();
-    ctx.arc(0, 0, washR, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+  ctx.save();
+  ctx.translate(0, canopyCy);
+  ctx.scale(canopyRx / washR, canopyRy / washR);
+  const washGrad = ctx.createRadialGradient(0, 0, washR * 0.08, 0, 0, washR);
+  washGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${overlay.tintAlpha.toFixed(3)})`);
+  washGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(overlay.tintAlpha * 0.44).toFixed(3)})`);
+  washGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+  ctx.fillStyle = washGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, washR, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPlantTopEdgeSnowDusting(
+  targetCtx: CanvasRenderingContext2D,
+  sprite: CanvasImageSource,
+  layout: PlantSpriteLayout,
+  snowAlpha: number,
+  snowScratch: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null,
+): void {
+  if (snowAlpha <= 0.02) return;
+  const { dw, dh } = layout;
+
+  if (snowScratch) {
+    const { canvas: snowCanvas, ctx: snowCtx } = snowScratch;
+    const snowEdgePx = Math.max(2.4, Math.min(8.0, dh * 0.042));
+
+    // Derive upward-facing top edges of leaves/branches by subtracting the downward-shifted sprite silhouette
+    snowCtx.save();
+    snowCtx.globalCompositeOperation = 'source-over';
+    snowCtx.drawImage(sprite, 0, 0, dw, dh);
+    snowCtx.globalCompositeOperation = 'destination-out';
+    snowCtx.drawImage(sprite, 0, snowEdgePx, dw, dh);
+    snowCtx.globalCompositeOperation = 'source-in';
+    const edgeGrad = snowCtx.createLinearGradient(0, 0, 0, dh * 0.82);
+    edgeGrad.addColorStop(0, 'rgba(248, 251, 255, 0.96)');
+    edgeGrad.addColorStop(0.4, 'rgba(242, 247, 254, 0.78)');
+    edgeGrad.addColorStop(0.68, 'rgba(224, 236, 249, 0.30)');
+    edgeGrad.addColorStop(1, 'rgba(218, 230, 246, 0)');
+    snowCtx.fillStyle = edgeGrad;
+    snowCtx.fillRect(0, 0, dw, dh);
+    snowCtx.restore();
+
+    // Softly composite feathered snow dusting onto the sprite alpha (targetCtx is in source-atop)
+    const blurPx = Math.max(1.1, Math.min(2.4, dh * 0.011));
+    targetCtx.save();
+    targetCtx.filter = `blur(${blurPx.toFixed(2)}px)`;
+    targetCtx.globalAlpha = Math.min(1, snowAlpha * 0.82);
+    targetCtx.drawImage(snowCanvas, 0, 0, dw, dh);
+    targetCtx.restore();
+
+    // Gentle frosted upper-crown sheen fading smoothly downward
+    targetCtx.save();
+    const sheenH = dh * 0.48;
+    const crownSheen = targetCtx.createLinearGradient(0, 0, 0, sheenH);
+    crownSheen.addColorStop(0, `rgba(248, 251, 255, ${(snowAlpha * 0.22).toFixed(3)})`);
+    crownSheen.addColorStop(0.55, `rgba(238, 245, 254, ${(snowAlpha * 0.09).toFixed(3)})`);
+    crownSheen.addColorStop(1, 'rgba(228, 238, 250, 0)');
+    targetCtx.fillStyle = crownSheen;
+    targetCtx.fillRect(0, 0, dw, sheenH);
+    targetCtx.restore();
+    return;
   }
 
-  const baseSeed = seed * 31 + stage * 17;
-  const detailCount = stage === 0 ? 3 : kind === 'voice' ? 4 + stage : 5 + stage * 2;
-  const baseDotR = Math.max(1.6, Math.min(dw, dh) * 0.045);
-
-  // 2. Spring blossom petal dabs (independent RNG stream so crossfades never jump)
-  if (overlay.blossomAlpha > 0.02) {
-    drawPolarCanopyDabs(
-      ctx,
-      createSeededRng(baseSeed + 101),
-      detailCount,
-      canopyCy,
-      canopyRx,
-      canopyRy,
-      baseDotR,
-      -dh * 0.04,
-      overlay.blossomAlpha,
-      '246, 184, 202',
-      '255, 240, 244',
-      3,
-    );
-  }
-
-  // 3. Summer sunlit emerald foliage glints
-  if (overlay.sunlitAlpha > 0.02) {
-    const rng = createSeededRng(baseSeed + 211);
-    ctx.save();
-    for (let i = 0; i < Math.max(3, Math.floor(detailCount * 0.75)); i += 1) {
-      const px = (rng() - 0.5) * canopyRx * 1.35;
-      const py = canopyCy - canopyRy * (0.05 + rng() * 0.65);
-      const pr = baseDotR * (0.85 + rng() * 0.65);
-      const a = overlay.sunlitAlpha * (0.28 + rng() * 0.24);
-      ctx.fillStyle = `rgba(148, 202, 102, ${a.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.ellipse(px, py, pr * 1.25, pr * 0.75, -0.35 + rng() * 0.7, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
-
-  // 4. Autumn amber/rust leaf glaze accents
-  if (overlay.amberAlpha > 0.02) {
-    drawPolarCanopyDabs(
-      ctx,
-      createSeededRng(baseSeed + 307),
-      detailCount,
-      canopyCy,
-      canopyRx,
-      canopyRy,
-      baseDotR,
-      0,
-      overlay.amberAlpha,
-      '226, 146, 48',
-      '210, 96, 38',
-      2,
-    );
-  }
-
-  // 5. Winter snow-dusted caps & frost speckles along upper canopy
-  if (overlay.snowAlpha > 0.02) {
-    const rng = createSeededRng(baseSeed + 409);
-    ctx.save();
-    const capCount = Math.max(3, Math.min(7, Math.ceil(detailCount * 0.65)));
-    for (let i = 0; i < capCount; i += 1) {
-      const t = capCount === 1 ? 0.5 : i / (capCount - 1);
-      const spreadX = (t - 0.5) * canopyRx * 1.28 + (rng() - 0.5) * canopyRx * 0.22;
-      const arcLift = Math.cos((t - 0.5) * Math.PI) * canopyRy * 0.42;
-      const py = canopyCy - canopyRy * 0.28 - arcLift + (rng() - 0.5) * canopyRy * 0.24;
-      const rx = Math.max(2.4, dw * (0.075 + rng() * 0.055));
-      const ry = Math.max(1.4, rx * (0.38 + rng() * 0.16));
-      const a = overlay.snowAlpha * (0.58 + rng() * 0.26);
-
-      ctx.fillStyle = `rgba(176, 194, 220, ${(a * 0.45).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.ellipse(spreadX, py + ry * 0.45, rx * 0.92, ry * 0.75, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = `rgba(246, 250, 255, ${a.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.ellipse(spreadX, py, rx, ry, (rng() - 0.5) * 0.25, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
-  }
+  // Fallback when offscreen scratch canvas is unavailable: soft feathered upper-canopy frost fade (no blobs)
+  targetCtx.save();
+  const topY = -dh;
+  const fadeEndY = -dh * 0.42;
+  const fallbackGrad = targetCtx.createLinearGradient(0, topY, 0, fadeEndY);
+  fallbackGrad.addColorStop(0, `rgba(246, 250, 255, ${(snowAlpha * 0.28).toFixed(3)})`);
+  fallbackGrad.addColorStop(0.6, `rgba(236, 244, 252, ${(snowAlpha * 0.1).toFixed(3)})`);
+  fallbackGrad.addColorStop(1, 'rgba(226, 236, 248, 0)');
+  targetCtx.fillStyle = fallbackGrad;
+  targetCtx.fillRect(-dw * 0.45, topY, dw * 0.9, fadeEndY - topY);
+  targetCtx.restore();
 }
 
 function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
@@ -6048,19 +6023,33 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
 
   const contourGlowFilter = buildPlantContourGlowFilter(plant);
   const combinedSpriteFilter = `${seasonalTreatment.cssFilter} ${contourGlowFilter}`;
+  const snowAlpha = seasonalTreatment.overlay.snowAlpha;
 
   if (isPlantSpriteReady(sprite) && typeof ctx.drawImage === 'function') {
-    const scratch = getPlantOverlayScratchCanvas(layout.dw, layout.dh);
-    if (scratch) {
-      // Composite seasonal CSS filter + sprite-alpha-masked (source-atop) seasonal overlay offscreen
-      const { canvas: scratchCanvas, ctx: sCtx } = scratch;
+    const scratches = getPlantScratchCanvases(layout.dw, layout.dh, snowAlpha > 0.02);
+    if (scratches) {
+      // Composite seasonal CSS filter + sprite-alpha-masked (source-atop) subtle tint & top-edge snow dusting
+      const { canvas: scratchCanvas, ctx: sCtx } = scratches.overlay;
       sCtx.save();
       sCtx.filter = seasonalTreatment.cssFilter;
       sCtx.drawImage(sprite as CanvasImageSource, 0, 0, layout.dw, layout.dh);
       sCtx.filter = 'none';
       sCtx.globalCompositeOperation = 'source-atop';
+
+      sCtx.save();
       sCtx.translate(layout.dw * 0.5, layout.dh);
-      drawPlantSeasonalOverlay(sCtx, plant, layout);
+      drawPlantSeasonalTintWash(sCtx, plant, layout);
+      sCtx.restore();
+
+      if (snowAlpha > 0.02) {
+        drawPlantTopEdgeSnowDusting(
+          sCtx,
+          sprite as CanvasImageSource,
+          layout,
+          snowAlpha,
+          scratches.snow,
+        );
+      }
       sCtx.restore();
 
       ctx.save();
@@ -6081,7 +6070,10 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
       ctx.filter = combinedSpriteFilter;
       ctx.drawImage(sprite as CanvasImageSource, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
       ctx.filter = 'none';
-      drawPlantSeasonalOverlay(ctx, plant, layout);
+      drawPlantSeasonalTintWash(ctx, plant, layout);
+      if (snowAlpha > 0.02) {
+        drawPlantTopEdgeSnowDusting(ctx, sprite as CanvasImageSource, layout, snowAlpha, null);
+      }
       ctx.restore();
     }
   } else {
