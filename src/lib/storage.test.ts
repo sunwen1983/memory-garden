@@ -59,6 +59,39 @@ describe('LocalMemoryStore', () => {
     expect(growthStage(watered.plantedAt, watered.waterings.length, new Date(plantedAt))).toBe(1);
   });
 
+  it('persists east garden unlock state across localStorage instances, plants on east-* anchors, and resets on resetDemo', async () => {
+    const backing = createMemoryStorage();
+    const storeA = new LocalMemoryStore(backing, []);
+
+    expect(await storeA.getEastGardenUnlocked()).toBe(false);
+    await storeA.unlockEastGarden();
+    expect(await storeA.getEastGardenUnlocked()).toBe(true);
+
+    // Plant and water a memory in the East Garden
+    const eastPlanted = await storeA.plant({
+      kind: 'milestone',
+      titleEn: 'Eastern Cedar Planting',
+      titleCn: '东园种下雪松',
+      bodyEn: 'A fresh chapter beyond the arbor.',
+      bodyCn: '花拱门外的新篇章。',
+      anchorId: 'east-grove-cedar',
+      plantedAt: '2026-12-17T12:00:00Z',
+    });
+    expect(eastPlanted.anchorId).toBe('east-grove-cedar');
+
+    // Re-open store against same backing storage -> unlocked state & east memory persist
+    const storeB = new LocalMemoryStore(backing, []);
+    expect(await storeB.getEastGardenUnlocked()).toBe(true);
+    const reloaded = await storeB.list();
+    expect(reloaded.map((m) => m.anchorId)).toContain('east-grove-cedar');
+
+    // Resetting demo restores locked East Garden state
+    await storeB.resetDemo();
+    expect(await storeB.getEastGardenUnlocked()).toBe(false);
+    const storeC = new LocalMemoryStore(backing, []);
+    expect(await storeC.getEastGardenUnlocked()).toBe(false);
+  });
+
   it('throws clear not-wired-yet errors on S3 media and Bedrock stubs rather than faking success', async () => {
     const amplifyMedia = new AmplifyMediaStore();
     const bedrockCaptions = new BedrockCaptionService();
@@ -155,7 +188,7 @@ describe('Backend config seam', () => {
 
 interface RecordedOp {
   table: string;
-  action: 'select' | 'insert';
+  action: 'select' | 'insert' | 'update';
   columns?: string;
   payload?: Record<string, unknown>;
   filters: Array<[string, string]>;
@@ -218,6 +251,9 @@ function createFakeAmplifyClient(
         },
         insert(values: Record<string, unknown>) {
           return makeBuilder({ table, action: 'insert', payload: values, filters: [] });
+        },
+        update(values: Record<string, unknown>) {
+          return makeBuilder({ table, action: 'update', payload: values, filters: [] });
         },
       };
     },
@@ -616,5 +652,74 @@ describe('AmplifyMemoryStore', () => {
         body: 'Hello',
       }),
     ).rejects.toThrow('foreign key violation on waterings');
+  });
+
+  it('reads and updates east_garden_unlocked on the gardens record and allows planting east-* anchors', async () => {
+    let unlockedInDb = false;
+    const { client, ops } = createFakeAmplifyClient((op) => {
+      if (op.table === 'gardens' && op.action === 'select') {
+        return {
+          data: [{ id: 'garden-77', east_garden_unlocked: unlockedInDb }],
+          error: null,
+        };
+      }
+      if (op.table === 'gardens' && op.action === 'update') {
+        unlockedInDb = Boolean(op.payload?.east_garden_unlocked);
+        return { data: null, error: null };
+      }
+      if (op.table === 'memories' && op.action === 'insert') {
+        const p = op.payload!;
+        return {
+          data: {
+            id: 'mem-east-1',
+            garden_id: p.garden_id,
+            kind: p.kind,
+            title_en: p.title_en,
+            title_cn: p.title_cn,
+            body_en: p.body_en,
+            body_cn: p.body_cn,
+            media_key: p.media_key,
+            bloom_color: p.bloom_color,
+            transcript: p.transcript,
+            transcript_zh: null,
+            transcript_en: null,
+            is_demo_voice: false,
+            author_label: p.author_label,
+            anchor_id: p.anchor_id,
+            plant_seed: p.plant_seed,
+            planted_at: p.planted_at,
+          },
+          error: null,
+        };
+      }
+      throw new Error(`Unexpected op: ${op.table} ${op.action}`);
+    });
+
+    const store = new AmplifyMemoryStore(testConfig, client);
+    expect(await store.getEastGardenUnlocked()).toBe(false);
+
+    await store.unlockEastGarden();
+    expect(await store.getEastGardenUnlocked()).toBe(true);
+    expect(unlockedInDb).toBe(true);
+    expect(ops.find((o) => o.table === 'gardens' && o.action === 'update')).toMatchObject({
+      table: 'gardens',
+      action: 'update',
+      payload: { east_garden_unlocked: true },
+      filters: [['id', 'garden-77']],
+    });
+
+    // A fresh store instance reads east_garden_unlocked = true from the garden record
+    const reloadedStore = new AmplifyMemoryStore(testConfig, client);
+    expect(await reloadedStore.getEastGardenUnlocked()).toBe(true);
+
+    const planted = await reloadedStore.plant({
+      kind: 'photo',
+      titleEn: 'Lotus Dawn',
+      titleCn: '荷岸晨光',
+      bodyEn: 'Morning reflection on the eastern pond.',
+      bodyCn: '东园池畔的晨影。',
+      anchorId: 'east-pond-lotus',
+    });
+    expect(planted.anchorId).toBe('east-pond-lotus');
   });
 });

@@ -1,15 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_GARDEN_ANCHORS,
+  EAST_GARDEN_ANCHORS,
+  EAST_POND_GEOMETRY,
   GARDEN_ANCHORS,
   POND_GEOMETRY,
   anchorsForKind,
+  anchorsForSection,
   createSeededRng,
   defaultDemoSeason,
+  findAnchor,
   formatBilingualDate,
+  getSectionCounts,
   growthProgress,
   growthStage,
   isAnniversaryBloom,
   isInsidePond,
+  isWestGardenFull,
   seasonFromDate,
 } from './garden';
 
@@ -253,5 +260,91 @@ describe('GARDEN_ANCHORS and anchorsForKind', () => {
         ).toBeGreaterThanOrEqual(0.085);
       }
     }
+  });
+});
+
+describe('East Garden expansion anchors and section helpers', () => {
+  it('defines 16 unique east-* anchors across all 4 zones, bringing total capacity to 32', () => {
+    expect(GARDEN_ANCHORS).toHaveLength(16);
+    expect(EAST_GARDEN_ANCHORS).toHaveLength(16);
+    expect(ALL_GARDEN_ANCHORS).toHaveLength(32);
+
+    const allIds = ALL_GARDEN_ANCHORS.map((a) => a.id);
+    expect(new Set(allIds).size).toBe(32);
+
+    expect(EAST_GARDEN_ANCHORS.every((a) => a.id.startsWith('east-'))).toBe(true);
+    expect(EAST_GARDEN_ANCHORS.every((a) => a.section === 'east')).toBe(true);
+    expect(GARDEN_ANCHORS.every((a) => a.section === 'west')).toBe(true);
+
+    const eastZones = new Set(EAST_GARDEN_ANCHORS.map((a) => a.zone));
+    expect(eastZones).toEqual(new Set(['path', 'bed', 'grove', 'pond']));
+
+    expect(anchorsForSection('west')).toHaveLength(16);
+    expect(anchorsForSection('east')).toHaveLength(16);
+    expect(anchorsForKind('milestone', 'east')).toHaveLength(4);
+    expect(anchorsForKind('milestone', 'east').every((a) => a.zone === 'grove')).toBe(true);
+    expect(anchorsForKind('photo', 'east')).toHaveLength(12);
+    expect(anchorsForKind('photo', 'east').some((a) => a.zone === 'grove')).toBe(false);
+
+    // Reachability: every single West and East anchor is resolvable via findAnchor
+    for (const anchor of ALL_GARDEN_ANCHORS) {
+      expect(findAnchor(anchor.id)).toEqual(anchor);
+    }
+  });
+
+  it('keeps all 16 East Garden anchors clear of the mirrored right cottage, outside the mirrored pond, and well-spaced', () => {
+    expect(isInsidePond(EAST_POND_GEOMETRY.cx, EAST_POND_GEOMETRY.cy, 1, 'east')).toBe(true);
+    expect(isInsidePond(0.8, 0.6, 1, 'east')).toBe(false);
+
+    for (const anchor of EAST_GARDEN_ANCHORS) {
+      // Mirrored background places cottage on right side: x >= 0.61, y <= 0.61
+      const insideRightCottage = anchor.x >= 0.61 && anchor.y <= 0.61;
+      expect(
+        insideRightCottage,
+        `east anchor ${anchor.id} (${anchor.x}, ${anchor.y}) overlaps the mirrored right cottage`,
+      ).toBe(false);
+
+      expect(
+        isInsidePond(anchor.x, anchor.y, 1.06, 'east'),
+        `east anchor ${anchor.id} should sit outside mirrored pond`,
+      ).toBe(false);
+
+      if (anchor.zone === 'pond') {
+        expect(
+          isInsidePond(anchor.x, anchor.y, 2.0, 'east'),
+          `east pond anchor ${anchor.id} should remain near mirrored pond bank`,
+        ).toBe(true);
+      }
+    }
+
+    for (let i = 0; i < EAST_GARDEN_ANCHORS.length; i += 1) {
+      for (let j = i + 1; j < EAST_GARDEN_ANCHORS.length; j += 1) {
+        const a = EAST_GARDEN_ANCHORS[i];
+        const b = EAST_GARDEN_ANCHORS[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        expect(
+          dist,
+          `east anchors ${a.id} and ${b.id} are too close (${dist.toFixed(3)})`,
+        ).toBeGreaterThanOrEqual(0.085);
+      }
+    }
+  });
+
+  it('tracks per-section plot counts and detects when all 16 West Garden spots are full', () => {
+    const partial = new Set(GARDEN_ANCHORS.slice(0, 15).map((a) => a.id));
+    expect(isWestGardenFull(partial)).toBe(false);
+    expect(getSectionCounts(partial, 'west')).toEqual({ planted: 15, total: 16 });
+    expect(getSectionCounts(partial, 'east')).toEqual({ planted: 0, total: 16 });
+
+    // Adding an east anchor while west has 15 does not make west full
+    const fifteenWestPlusEast = new Set([...partial, EAST_GARDEN_ANCHORS[0].id]);
+    expect(isWestGardenFull(fifteenWestPlusEast)).toBe(false);
+    expect(getSectionCounts(fifteenWestPlusEast, 'west')).toEqual({ planted: 15, total: 16 });
+    expect(getSectionCounts(fifteenWestPlusEast, 'east')).toEqual({ planted: 1, total: 16 });
+
+    // Filling all 16 West anchors marks West full
+    const fullWest = new Set(GARDEN_ANCHORS.map((a) => a.id));
+    expect(isWestGardenFull(fullWest)).toBe(true);
+    expect(getSectionCounts(fullWest, 'west')).toEqual({ planted: 16, total: 16 });
   });
 });

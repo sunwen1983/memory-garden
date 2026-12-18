@@ -202,6 +202,15 @@ body,
   width: 100%;
   height: 100%;
   background: #f7f1e3;
+  transition: background 280ms ease;
+}
+
+.garden-stage.is-east-garden {
+  background: #f2f1e4;
+}
+
+.garden-stage.is-east-garden .garden-canvas {
+  filter: hue-rotate(-6deg) saturate(1.03);
 }
 
 .garden-canvas {
@@ -378,7 +387,53 @@ body,
   top: 0.9rem;
   left: 50%;
   transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.42rem;
   z-index: 8;
+}
+
+.garden-section-switcher {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.18rem;
+  padding: 0.22rem 0.3rem;
+  border-radius: 999px;
+  background: var(--surface-pill);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-soft);
+  backdrop-filter: blur(10px);
+}
+
+.section-tab {
+  border: none;
+  background: transparent;
+  color: var(--ink-primary);
+  font-size: 0.76rem;
+  padding: 0.28rem 0.68rem;
+  border-radius: 999px;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.36rem;
+  transition: background 160ms ease, color 160ms ease;
+}
+
+.section-tab:hover {
+  background: rgba(72, 104, 74, 0.12);
+}
+
+.section-tab.is-active {
+  background: var(--accent-moss);
+  color: #fdfbf6;
+}
+
+.section-count {
+  font-size: 0.68rem;
+  opacity: 0.78;
+  font-variant-numeric: tabular-nums;
 }
 
 .season-scrubber {
@@ -1206,8 +1261,19 @@ body,
     right: 0.5rem;
     transform: none;
     display: flex;
-    justify-content: center;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.32rem;
     pointer-events: none;
+  }
+
+  .garden-section-switcher {
+    pointer-events: auto;
+  }
+
+  .section-tab {
+    font-size: 0.71rem;
+    padding: 0.24rem 0.54rem;
   }
 
   .season-scrubber {

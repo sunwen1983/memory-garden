@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { UI_COPY, pickText } from '../lib/i18n';
 import type { LocaleMode } from '../types';
 
@@ -8,6 +8,7 @@ interface EastGardenModalProps {
   totalSpots: number;
   locale: LocaleMode;
   onClose: () => void;
+  onConfirm: () => Promise<void> | void;
 }
 
 export function EastGardenModal({
@@ -16,23 +17,46 @@ export function EastGardenModal({
   totalSpots,
   locale,
   onClose,
+  onConfirm,
 }: EastGardenModalProps) {
+  const [unlocking, setUnlocking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!open || typeof window === 'undefined') return;
+    if (!open) {
+      setError(null);
+      setUnlocking(false);
+      return;
+    }
+    if (typeof window === 'undefined') return;
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !unlocking) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [open, onClose]);
+  }, [open, unlocking, onClose]);
 
   if (!open) return null;
 
   const clampedPlanted = Math.min(Math.max(0, plantedCount), totalSpots);
   const isFull = clampedPlanted >= totalSpots;
   const pct = totalSpots > 0 ? Math.round((clampedPlanted / totalSpots) * 100) : 0;
+
+  const handleConfirm = async () => {
+    if (unlocking) return;
+    setError(null);
+    setUnlocking(true);
+    try {
+      await onConfirm();
+      onClose();
+    } catch {
+      setError(pickText(UI_COPY.eastGardenUnlockError, locale));
+    } finally {
+      setUnlocking(false);
+    }
+  };
 
   return (
     <div
@@ -41,7 +65,7 @@ export function EastGardenModal({
       aria-modal="true"
       aria-labelledby="east-garden-modal-title"
       onClick={(event) => {
-        if (event.target === event.currentTarget) {
+        if (event.target === event.currentTarget && !unlocking) {
           onClose();
         }
       }}
@@ -51,12 +75,13 @@ export function EastGardenModal({
           <div className="east-garden-title-group">
             <h2 id="east-garden-modal-title">{pickText(UI_COPY.eastGardenTitle, locale)}</h2>
             <span className="east-garden-badge">
-              ✦ {pickText(UI_COPY.eastGardenComingSoon, locale)}
+              ✦ {pickText(UI_COPY.eastGardenExpansionBadge, locale)}
             </span>
           </div>
           <button
             type="button"
             className="icon-close"
+            disabled={unlocking}
             onClick={onClose}
             aria-label={pickText(UI_COPY.close, locale)}
           >
@@ -65,7 +90,7 @@ export function EastGardenModal({
         </div>
 
         <p className="east-garden-body">
-          {pickText(isFull ? UI_COPY.eastGardenFullBody : UI_COPY.eastGardenTeaserBody, locale)}
+          {pickText(isFull ? UI_COPY.eastGardenFullBody : UI_COPY.eastGardenIntroBody, locale)}
         </p>
 
         <div className="east-garden-progress">
@@ -80,9 +105,31 @@ export function EastGardenModal({
           </div>
         </div>
 
+        {error && (
+          <p className="helper-error" role="alert">
+            {error}
+          </p>
+        )}
+
         <div className="modal-actions">
-          <button type="button" className="primary-btn" onClick={onClose}>
-            {pickText(UI_COPY.close, locale)}
+          <button
+            type="button"
+            className="ghost-btn"
+            disabled={unlocking}
+            onClick={onClose}
+          >
+            {pickText(UI_COPY.cancel, locale)}
+          </button>
+          <button
+            type="button"
+            className="primary-btn"
+            disabled={unlocking}
+            onClick={handleConfirm}
+          >
+            {pickText(
+              unlocking ? UI_COPY.eastGardenUnlocking : UI_COPY.eastGardenUnlockCta,
+              locale,
+            )}
           </button>
         </div>
       </div>

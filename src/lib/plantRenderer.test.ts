@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Season } from '../types';
-import { GARDEN_ANCHORS, isInsidePond } from './garden';
+import { EAST_GARDEN_ANCHORS, EAST_POND_GEOMETRY, GARDEN_ANCHORS, isInsidePond } from './garden';
 import {
   buildBrokenCanopyPlan,
   buildSkyWashPlan,
@@ -1206,5 +1206,83 @@ describe('illustrated seasonal backgrounds, crossfade, vignette, and subtle pape
     expect(reducedBgDraws).toHaveLength(1);
     expect(reducedBgDraws[0].img).toBe(winterImg);
     expect(reducedBgDraws[0].alpha).toBeCloseTo(1, 3);
+  });
+});
+
+describe('East Garden rendering and hit-testing', () => {
+  it('renders only east memories, mirrors the watercolor background horizontally, and hit-tests all 16 east anchors', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const westMemories = createDemoSeedMemories(referenceDate);
+    const eastMemory = {
+      ...westMemories[0],
+      id: 'mem-east-lotus',
+      anchorId: 'east-pond-lotus',
+      titleEn: 'Lotus Dawn',
+      titleCn: '荷岸晨光',
+    };
+    const combinedMemories = [...westMemories, eastMemory];
+    const springImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+
+    const { ctx, issues } = createValidatingCanvasMock();
+    const rawCtx = ctx as unknown as Record<string, unknown>;
+    const scaleCalls: Array<[number, number]> = [];
+    const origScale = rawCtx.scale as ((sx: number, sy: number) => void) | undefined;
+    rawCtx.scale = (sx: number, sy: number) => {
+      scaleCalls.push([sx, sy]);
+      origScale?.(sx, sy);
+    };
+    rawCtx.drawImage = () => {};
+
+    const hitBoxes = renderGardenScene(ctx, {
+      width: 1080,
+      height: 640,
+      season: 'spring',
+      dusk: false,
+      timeSec: 1.5,
+      referenceDate,
+      memories: combinedMemories,
+      section: 'east',
+      selectedMemoryId: null,
+      hoveredMemoryId: null,
+      hoveredAnchorId: null,
+      recentPlantedIds: new Map(),
+      recentWateredIds: new Map(),
+      nowMs: 1000,
+      backgroundImages: { spring: springImg },
+    });
+
+    expect(issues).toEqual([]);
+    // Only the east memory is drawn in the East Garden scene
+    expect(hitBoxes.map((b) => b.memoryId)).toEqual(['mem-east-lotus']);
+    // Background was mirrored horizontally with scale(-1, 1)
+    expect(scaleCalls.some(([sx, sy]) => sx === -1 && sy === 1)).toBe(true);
+
+    // Reachability: every single one of the 16 East Garden anchors is hit-testable when empty
+    const metrics = getSceneMetrics(1080, 640, 'east');
+    const emptyOccupied = new Set<string>();
+    for (const anchor of EAST_GARDEN_ANCHORS) {
+      const pt = metrics.projectPoint(anchor.x, anchor.y);
+      const hit = hitTestEmptyAnchor(pt.x, pt.y, 1080, 640, emptyOccupied, 'east');
+      expect(hit?.id, `expected hitTestEmptyAnchor to hit ${anchor.id}`).toBe(anchor.id);
+    }
+
+    // Mirrored bottom-left pond rejects ground click
+    const eastPondCenter = metrics.projectPoint(EAST_POND_GEOMETRY.cx, EAST_POND_GEOMETRY.cy);
+    expect(
+      findNearestEmptyAnchorForGroundClick(eastPondCenter.x, eastPondCenter.y, 1080, 640, emptyOccupied, 'east'),
+    ).toBeNull();
+
+    // Clicking an east meadow spot targets an east non-grove anchor
+    const eastMeadowPt = metrics.projectPoint(0.75, 0.72);
+    const groundHit = findNearestEmptyAnchorForGroundClick(
+      eastMeadowPt.x,
+      eastMeadowPt.y,
+      1080,
+      640,
+      emptyOccupied,
+      'east',
+    );
+    expect(groundHit?.section).toBe('east');
+    expect(groundHit?.zone).not.toBe('grove');
   });
 });

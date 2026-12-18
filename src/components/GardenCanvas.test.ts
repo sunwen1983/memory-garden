@@ -1,7 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { GARDEN_ANCHORS, findAnchor } from '../lib/garden';
+import { EAST_GARDEN_ANCHORS, GARDEN_ANCHORS, findAnchor } from '../lib/garden';
 import { getEastGardenBeaconPosition, getSceneMetrics, type PlantHitBox } from '../lib/plantRenderer';
 import { createDemoSeedMemories } from '../lib/seed';
 import { LocalCaptionService, LocalMediaStore } from '../lib/storage';
@@ -160,6 +160,30 @@ describe('resolveGardenCanvasClick', () => {
     expect(html).toContain('value="grove-bend" selected=""');
     expect(html).not.toContain('value="bed-meadow"');
   });
+
+  it('targets East Garden anchors in PlantMemoryModal when planting in East Garden', () => {
+    const mediaStore = new LocalMediaStore(null);
+    const captionService = new LocalCaptionService();
+    const eastSpot = findAnchor('east-bed-peony')!;
+
+    const html = renderToStaticMarkup(
+      createElement(PlantMemoryModal, {
+        open: true,
+        section: 'east',
+        initialAnchor: eastSpot,
+        occupiedAnchorIds: new Set(['east-bed-sunrise']),
+        locale: 'en',
+        mediaStore,
+        captionService,
+        onClose: () => {},
+        onPlant: async () => {},
+      }),
+    );
+
+    expect(html).toContain('value="east-bed-peony" selected=""');
+    expect(html).toContain('Peony Terrace');
+    expect(html).not.toContain('value="bed-sunlit"');
+  });
 });
 
 describe('GardenCanvas far light "+" east garden button', () => {
@@ -205,7 +229,7 @@ describe('GardenCanvas far light "+" east garden button', () => {
       }),
     );
     expect(enHtml).toContain('class="east-garden-beacon');
-    expect(enHtml).toContain('aria-label="East Garden — Expansion coming soon"');
+    expect(enHtml).toContain('aria-label="East Garden — Unlock expansion"');
     expect(enHtml).toContain('>+</button>');
 
     const zhHtml = renderToStaticMarkup(
@@ -223,6 +247,75 @@ describe('GardenCanvas far light "+" east garden button', () => {
         onOpenEastGarden: () => {},
       }),
     );
-    expect(zhHtml).toContain('aria-label="东园扩展 — 即将开放"');
+    expect(zhHtml).toContain('aria-label="东园扩展 — 开启东园"');
+  });
+
+  it('renders all 16 east-* stone rings in East Garden mode, hides the east unlock beacon, and resolves east ground clicks', () => {
+    const eastHtml = renderToStaticMarkup(
+      createElement(GardenCanvas, {
+        memories: [],
+        section: 'east',
+        eastGardenUnlocked: true,
+        season: 'spring',
+        dusk: false,
+        referenceDate,
+        locale: 'en',
+        selectedMemoryId: null,
+        recentPlantedIds: new Map(),
+        recentWateredIds: new Map(),
+        onSelectMemory: () => {},
+        onSelectEmptyAnchor: () => {},
+        onOpenEastGarden: () => {},
+      }),
+    );
+
+    expect(eastHtml).toContain('data-garden-section="east"');
+    expect(eastHtml).not.toContain('class="east-garden-beacon');
+
+    // Reachability: every single one of the 16 East Garden anchors renders a focusable button
+    for (const anchor of EAST_GARDEN_ANCHORS) {
+      expect(eastHtml).toContain(`data-anchor-id="${anchor.id}"`);
+    }
+    // None of the West Garden anchors render while in East Garden
+    for (const anchor of GARDEN_ANCHORS) {
+      expect(eastHtml).not.toContain(`data-anchor-id="${anchor.id}"`);
+    }
+
+    // Ground click in East Garden resolves to an East Garden anchor
+    const metrics = getSceneMetrics(1080, 640, 'east');
+    const pt = metrics.projectPoint(0.75, 0.72);
+    const target = resolveGardenCanvasClick({
+      x: pt.x,
+      y: pt.y,
+      width: 1080,
+      height: 640,
+      hitBoxes: [],
+      occupiedAnchorIds: new Set(),
+      section: 'east',
+    });
+    expect(target?.kind).toBe('anchor');
+    if (target?.kind === 'anchor') {
+      expect(target.anchor.section).toBe('east');
+    }
+
+    // When East Garden is unlocked and viewing West Garden, beacon leads into East Garden
+    const westUnlockedHtml = renderToStaticMarkup(
+      createElement(GardenCanvas, {
+        memories: [],
+        section: 'west',
+        eastGardenUnlocked: true,
+        season: 'spring',
+        dusk: false,
+        referenceDate,
+        locale: 'en',
+        selectedMemoryId: null,
+        recentPlantedIds: new Map(),
+        recentWateredIds: new Map(),
+        onSelectMemory: () => {},
+        onSelectEmptyAnchor: () => {},
+        onOpenEastGarden: () => {},
+      }),
+    );
+    expect(westUnlockedHtml).toContain('aria-label="Enter East Garden"');
   });
 });

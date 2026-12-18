@@ -2,11 +2,14 @@ export type Season = 'spring' | 'summer' | 'autumn' | 'winter';
 export type Hemisphere = 'north' | 'south';
 export type MemoryKind = 'photo' | 'voice' | 'note' | 'milestone';
 export type GardenZone = 'path' | 'bed' | 'grove' | 'pond';
+export type GardenSection = 'west' | 'east';
 export type GrowthStage = 0 | 1 | 2 | 3 | 4;
 export type LocaleMode = 'en' | 'zh' | 'bilingual';
 
 export interface PlantAnchor {
   id: string;
+  /** Which garden wing this planting spot belongs to */
+  section: GardenSection;
   /** Normalized x position in [0, 1] across the garden canvas */
   x: number;
   /** Normalized y position in [0, 1] across the garden canvas */

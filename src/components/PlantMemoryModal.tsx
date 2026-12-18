@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { anchorsForKind } from '../lib/garden';
-import { KIND_LABELS, UI_COPY, ZONE_LABELS, pickText } from '../lib/i18n';
+import { KIND_LABELS, SECTION_LABELS, UI_COPY, ZONE_LABELS, pickText } from '../lib/i18n';
 import type { CaptionService, MediaStore } from '../lib/storage';
-import type { LocaleMode, MemoryKind, NewMemoryInput, PlantAnchor } from '../types';
+import type { GardenSection, LocaleMode, MemoryKind, NewMemoryInput, PlantAnchor } from '../types';
 
 interface PlantMemoryModalProps {
   open: boolean;
+  section?: GardenSection;
   initialAnchor: PlantAnchor | null;
   occupiedAnchorIds: ReadonlySet<string>;
   locale: LocaleMode;
@@ -57,6 +58,7 @@ async function extractDominantHex(file: File): Promise<string | undefined> {
 
 export function PlantMemoryModal({
   open,
+  section = 'west',
   initialAnchor,
   occupiedAnchorIds,
   locale,
@@ -85,11 +87,13 @@ export function PlantMemoryModal({
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
+  const targetSection: GardenSection = initialAnchor?.section ?? section;
+
   const eligibleAnchors = useMemo(() => {
-    const allowed = anchorsForKind(kind);
+    const allowed = anchorsForKind(kind, targetSection);
     const free = allowed.filter((a) => !occupiedAnchorIds.has(a.id));
     return free.length > 0 ? free : allowed;
-  }, [kind, occupiedAnchorIds]);
+  }, [kind, targetSection, occupiedAnchorIds]);
 
   const resolvedAnchorId = eligibleAnchors.some((a) => a.id === anchorId)
     ? anchorId
@@ -228,7 +232,14 @@ export function PlantMemoryModal({
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="plant-modal-title">
       <div className="modal-card">
         <div className="modal-header">
-          <h2 id="plant-modal-title">{pickText(UI_COPY.plantMemory, locale)}</h2>
+          <div className="east-garden-title-group">
+            <h2 id="plant-modal-title">{pickText(UI_COPY.plantMemory, locale)}</h2>
+            {targetSection === 'east' && (
+              <span className="east-garden-badge">
+                {pickText(SECTION_LABELS.east, locale)}
+              </span>
+            )}
+          </div>
           <button type="button" className="icon-close" onClick={onClose} aria-label={pickText(UI_COPY.close, locale)}>
             ×
           </button>

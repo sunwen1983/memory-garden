@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GARDEN_ANCHORS, findAnchor, growthStage, isAnniversaryBloom } from '../lib/garden';
+import { anchorsForSection, findAnchor, growthStage, isAnniversaryBloom } from '../lib/garden';
 import { STAGE_LABELS, UI_COPY, pickText } from '../lib/i18n';
 import {
   findNearestEmptyAnchorForGroundClick,
@@ -15,7 +15,7 @@ import {
   type SeasonBackgroundImages,
   type SeasonTransitionState,
 } from '../lib/seasonBackgrounds';
-import type { LocaleMode, Memory, PlantAnchor, Season } from '../types';
+import type { GardenSection, LocaleMode, Memory, PlantAnchor, Season } from '../types';
 
 export type GardenCanvasClickTarget =
   | { kind: 'memory'; memoryId: string }
@@ -28,13 +28,14 @@ export function resolveGardenCanvasClick(input: {
   height: number;
   hitBoxes: readonly PlantHitBox[];
   occupiedAnchorIds: ReadonlySet<string>;
+  section?: GardenSection;
 }): GardenCanvasClickTarget | null {
-  const { x, y, width, height, hitBoxes, occupiedAnchorIds } = input;
+  const { x, y, width, height, hitBoxes, occupiedAnchorIds, section = 'west' } = input;
   const hitMemoryId = hitTestPlant(x, y, hitBoxes);
   if (hitMemoryId) {
     return { kind: 'memory', memoryId: hitMemoryId };
   }
-  const directAnchor = hitTestEmptyAnchor(x, y, width, height, occupiedAnchorIds);
+  const directAnchor = hitTestEmptyAnchor(x, y, width, height, occupiedAnchorIds, section);
   if (directAnchor) {
     return { kind: 'anchor', anchor: directAnchor };
   }
@@ -44,6 +45,7 @@ export function resolveGardenCanvasClick(input: {
     width,
     height,
     occupiedAnchorIds,
+    section,
   );
   if (nearestGroundAnchor) {
     return { kind: 'anchor', anchor: nearestGroundAnchor };
@@ -71,6 +73,8 @@ export function resolveStoneRingActivation(input: {
 
 interface GardenCanvasProps {
   memories: readonly Memory[];
+  section?: GardenSection;
+  eastGardenUnlocked?: boolean;
   season: Season;
   dusk: boolean;
   referenceDate: Date;
@@ -93,6 +97,8 @@ interface TooltipState {
 
 export function GardenCanvas({
   memories,
+  section = 'west',
+  eastGardenUnlocked = false,
   season,
   dusk,
   referenceDate,
@@ -128,18 +134,27 @@ export function GardenCanvas({
     [memories],
   );
 
+  const sectionAnchors = useMemo(() => anchorsForSection(section), [section]);
+
   const emptyAnchors = useMemo(
-    () => GARDEN_ANCHORS.filter((anchor) => !occupiedAnchorIds.has(anchor.id)),
-    [occupiedAnchorIds],
+    () => sectionAnchors.filter((anchor) => !occupiedAnchorIds.has(anchor.id)),
+    [sectionAnchors, occupiedAnchorIds],
   );
 
   const sceneMetrics = useMemo(
-    () => getSceneMetrics(stageSize.width, stageSize.height),
-    [stageSize.width, stageSize.height],
+    () => getSceneMetrics(stageSize.width, stageSize.height, section),
+    [stageSize.width, stageSize.height, section],
   );
 
   const eastBeaconPos = useMemo(() => getEastGardenBeaconPosition(sceneMetrics), [sceneMetrics]);
   const isGardenFull = emptyAnchors.length === 0;
+
+  useEffect(() => {
+    setHoveredMemoryId(null);
+    setHoveredAnchorId(null);
+    setHoveredGround(false);
+    setTooltip(null);
+  }, [section]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
@@ -175,6 +190,7 @@ export function GardenCanvas({
   // Keep latest render props in a ref so the RAF loop never restarts on hover/state churn
   const stateRef = useRef({
     memories,
+    section,
     season,
     dusk,
     referenceDate,
@@ -187,6 +203,7 @@ export function GardenCanvas({
   });
   stateRef.current = {
     memories,
+    section,
     season,
     dusk,
     referenceDate,
@@ -243,6 +260,7 @@ export function GardenCanvas({
           timeSec: (nowMs - startMs) / 1000,
           referenceDate: s.referenceDate,
           memories: s.memories,
+          section: s.section,
           selectedMemoryId: s.selectedMemoryId,
           hoveredMemoryId: s.hoveredMemoryId,
           hoveredAnchorId: s.hoveredAnchorId,
@@ -301,7 +319,7 @@ export function GardenCanvas({
     }
 
     const { width, height } = sizeRef.current;
-    const emptyAnchor = hitTestEmptyAnchor(x, y, width, height, occupiedAnchorIds);
+    const emptyAnchor = hitTestEmptyAnchor(x, y, width, height, occupiedAnchorIds, section);
     setHoveredMemoryId(null);
     if (emptyAnchor) {
       setHoveredAnchorId(emptyAnchor.id);
@@ -321,6 +339,7 @@ export function GardenCanvas({
       width,
       height,
       occupiedAnchorIds,
+      section,
     );
     setHoveredAnchorId(null);
     setHoveredGround(Boolean(groundTarget));
@@ -337,6 +356,7 @@ export function GardenCanvas({
       height,
       hitBoxes: hitBoxesRef.current,
       occupiedAnchorIds,
+      section,
     });
     if (!target) return;
     if (target.kind === 'memory') {
@@ -376,12 +396,19 @@ export function GardenCanvas({
       x: eastBeaconPos.x,
       y: eastBeaconPos.y,
       title: pickText(UI_COPY.eastGardenTitle, locale),
-      subtitle: pickText(UI_COPY.eastGardenComingSoon, locale),
+      subtitle: pickText(
+        eastGardenUnlocked ? UI_COPY.eastGardenEnterLabel : UI_COPY.eastGardenExpansionBadge,
+        locale,
+      ),
     });
   };
 
   return (
-    <div className="garden-stage" ref={containerRef}>
+    <div
+      className={`garden-stage ${section === 'east' ? 'is-east-garden' : ''}`}
+      data-garden-section={section}
+      ref={containerRef}
+    >
       <canvas
         ref={canvasRef}
         className={`garden-canvas ${hoveredMemoryId || hoveredAnchorId || hoveredGround ? 'is-interactive' : ''}`}
@@ -435,22 +462,27 @@ export function GardenCanvas({
         );
       })}
 
-      <button
-        type="button"
-        className={`east-garden-beacon ${isGardenFull ? 'is-ready' : ''}`}
-        aria-label={pickText(UI_COPY.eastGardenBeaconLabel, locale)}
-        style={{
-          left: `${(eastBeaconPos.x / stageSize.width) * 100}%`,
-          top: `${(eastBeaconPos.y / stageSize.height) * 100}%`,
-        }}
-        onMouseEnter={showEastBeaconTooltip}
-        onMouseLeave={() => setTooltip(null)}
-        onFocus={showEastBeaconTooltip}
-        onBlur={() => setTooltip(null)}
-        onClick={() => onOpenEastGarden?.()}
-      >
-        +
-      </button>
+      {section === 'west' && (
+        <button
+          type="button"
+          className={`east-garden-beacon ${isGardenFull || eastGardenUnlocked ? 'is-ready' : ''}`}
+          aria-label={pickText(
+            eastGardenUnlocked ? UI_COPY.eastGardenEnterLabel : UI_COPY.eastGardenBeaconLabel,
+            locale,
+          )}
+          style={{
+            left: `${(eastBeaconPos.x / stageSize.width) * 100}%`,
+            top: `${(eastBeaconPos.y / stageSize.height) * 100}%`,
+          }}
+          onMouseEnter={showEastBeaconTooltip}
+          onMouseLeave={() => setTooltip(null)}
+          onFocus={showEastBeaconTooltip}
+          onBlur={() => setTooltip(null)}
+          onClick={() => onOpenEastGarden?.()}
+        >
+          {eastGardenUnlocked ? '→' : '+'}
+        </button>
+      )}
 
       {tooltip && (
         <div

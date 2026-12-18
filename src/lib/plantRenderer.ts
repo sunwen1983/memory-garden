@@ -1,13 +1,13 @@
-import type { GrowthStage, Memory, PlantAnchor, Season } from '../types';
+import type { GardenSection, GrowthStage, Memory, PlantAnchor, Season } from '../types';
 import {
-  GARDEN_ANCHORS,
-  POND_GEOMETRY,
   anchorsForKind,
+  anchorsForSection,
   createSeededRng,
   findAnchor,
   growthStage,
   isAnniversaryBloom,
   isInsidePond,
+  pondGeometryForSection,
   seasonFromDate,
 } from './garden';
 import {
@@ -71,7 +71,11 @@ export function getEastGardenBeaconPosition(metrics: SceneMetrics): { x: number;
  * Portrait viewports are recomposed (stacked sky/hills/garden bands + roundish pond)
  * instead of vertically stretching the landscape scene.
  */
-export function getSceneMetrics(width: number, height: number): SceneMetrics {
+export function getSceneMetrics(
+  width: number,
+  height: number,
+  section: GardenSection = 'west',
+): SceneMetrics {
   const isPortrait = width < height * PORTRAIT_ASPECT_THRESHOLD;
   const scale = sceneScale(width, height);
   const projectPoint = isPortrait
@@ -87,14 +91,16 @@ export function getSceneMetrics(width: number, height: number): SceneMetrics {
         y: ny * height,
       });
 
+  const pondGeom = pondGeometryForSection(section);
+  const pondShiftX = (isPortrait ? 0.005 : 0.018) * (section === 'east' ? -1 : 1);
   const pondCenter = projectPoint(
-    POND_GEOMETRY.cx - (isPortrait ? 0.005 : 0.018),
-    POND_GEOMETRY.cy - (isPortrait ? 0.004 : 0.014),
+    pondGeom.cx - pondShiftX,
+    pondGeom.cy - (isPortrait ? 0.004 : 0.014),
   );
   const pondRx = isPortrait
     ? Math.min(width * 0.15, height * 0.112)
-    : width * POND_GEOMETRY.rx * 1.03;
-  const pondRy = isPortrait ? pondRx * 0.68 : height * POND_GEOMETRY.ry * 1.04;
+    : width * pondGeom.rx * 1.03;
+  const pondRy = isPortrait ? pondRx * 0.68 : height * pondGeom.ry * 1.04;
 
   return {
     width,
@@ -107,7 +113,7 @@ export function getSceneMetrics(width: number, height: number): SceneMetrics {
       cy: pondCenter.y,
       rx: pondRx,
       ry: pondRy,
-      rotation: POND_GEOMETRY.rotation,
+      rotation: pondGeom.rotation,
     },
     projectPoint,
   };
@@ -141,6 +147,8 @@ export interface SceneRenderOptions {
   timeSec: number;
   referenceDate: Date;
   memories: readonly Memory[];
+  /** Active garden wing ('west' primary garden or 'east' expansion). Defaults to 'west'. */
+  section?: GardenSection;
   selectedMemoryId: string | null;
   hoveredMemoryId: string | null;
   hoveredAnchorId: string | null;
@@ -7083,6 +7091,7 @@ function drawBackgroundImageCover(
   w: number,
   h: number,
   alpha: number,
+  mirror = false,
 ): void {
   if (typeof ctx.drawImage !== 'function') return;
   const imgW = img.naturalWidth ?? img.width;
@@ -7090,7 +7099,37 @@ function drawBackgroundImageCover(
   const rect = computeCoverDrawRect(imgW, imgH, w, h);
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  if (mirror) {
+    ctx.translate(w, 0);
+    ctx.scale(-1, 1);
+  }
   ctx.drawImage(img as unknown as CanvasImageSource, rect.dx, rect.dy, rect.dw, rect.dh);
+  ctx.restore();
+}
+
+function drawEastGardenWatercolorGlaze(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  season: Season,
+  dusk: boolean,
+): void {
+  // Subtle serene morning-sage / warm-dew tint distinguishing the East Garden backdrop
+  ctx.save();
+  const glaze = ctx.createLinearGradient(0, 0, w, h);
+  if (dusk) {
+    glaze.addColorStop(0, 'rgba(130, 166, 178, 0.08)');
+    glaze.addColorStop(1, 'rgba(218, 186, 134, 0.06)');
+  } else if (season === 'winter') {
+    glaze.addColorStop(0, 'rgba(182, 214, 224, 0.11)');
+    glaze.addColorStop(1, 'rgba(246, 236, 212, 0.08)');
+  } else {
+    glaze.addColorStop(0, 'rgba(176, 212, 188, 0.11)');
+    glaze.addColorStop(0.55, 'rgba(244, 232, 194, 0.07)');
+    glaze.addColorStop(1, 'rgba(154, 194, 176, 0.09)');
+  }
+  ctx.fillStyle = glaze;
+  ctx.fillRect(0, 0, w, h);
   ctx.restore();
 }
 
@@ -7164,6 +7203,7 @@ export function renderGardenScene(
     timeSec,
     referenceDate,
     memories,
+    section = 'west',
     selectedMemoryId,
     hoveredMemoryId,
     hoveredAnchorId,
@@ -7175,10 +7215,12 @@ export function renderGardenScene(
     seasonTransition,
   } = options;
 
+  const isEastGarden = section === 'east';
   const palette = getSeasonPalette(season, dusk);
   const plantStyle = getPlantWatercolorStyle(season, dusk);
   const layout = getGardenDecorationLayout();
-  const metrics = getSceneMetrics(w, h);
+  const metrics = getSceneMetrics(w, h, section);
+  const westMetrics = isEastGarden ? getSceneMetrics(w, h, 'west') : metrics;
   const watercolorPlan = getWatercolorLayerPlan(season, dusk, metrics);
   const scaleFactor = metrics.scale;
   const hitBoxes: PlantHitBox[] = [];
@@ -7201,16 +7243,25 @@ export function renderGardenScene(
       : undefined;
 
     if (crossfade.isActive && isBackgroundImageReady(baseImg) && isBackgroundImageReady(overlayImg)) {
-      drawBackgroundImageCover(ctx, baseImg, w, h, 1);
+      drawBackgroundImageCover(ctx, baseImg, w, h, 1, isEastGarden);
       if (crossfade.overlayAlpha > 0) {
-        drawBackgroundImageCover(ctx, overlayImg, w, h, crossfade.overlayAlpha);
+        drawBackgroundImageCover(ctx, overlayImg, w, h, crossfade.overlayAlpha, isEastGarden);
       }
     } else if (isBackgroundImageReady(backgroundImages[season])) {
-      drawBackgroundImageCover(ctx, backgroundImages[season]!, w, h, 1);
+      drawBackgroundImageCover(ctx, backgroundImages[season]!, w, h, 1, isEastGarden);
     } else if (isBackgroundImageReady(baseImg)) {
-      drawBackgroundImageCover(ctx, baseImg, w, h, 1);
+      drawBackgroundImageCover(ctx, baseImg, w, h, 1, isEastGarden);
+    }
+
+    if (isEastGarden) {
+      drawEastGardenWatercolorGlaze(ctx, w, h, season, dusk);
     }
   } else {
+    ctx.save();
+    if (isEastGarden) {
+      ctx.translate(w, 0);
+      ctx.scale(-1, 1);
+    }
     // Pre-rendered static texture layers (paper substrate, granulated sky & landscape) cached
     // per (season, dusk, size) in browser environments; falls back cleanly in Node/mock contexts.
     const canBlit = typeof ctx.drawImage === 'function';
@@ -7218,10 +7269,10 @@ export function renderGardenScene(
       ? getStaticSceneCacheEntry(
           season,
           dusk,
-          metrics,
-          (skyCtx) => drawStaticSkyLayer(skyCtx, metrics, palette, season, dusk, watercolorPlan),
+          westMetrics,
+          (skyCtx) => drawStaticSkyLayer(skyCtx, westMetrics, palette, season, dusk, watercolorPlan),
           (landCtx) =>
-            drawStaticLandscapeLayer(landCtx, metrics, palette, season, dusk, layout, watercolorPlan),
+            drawStaticLandscapeLayer(landCtx, westMetrics, palette, season, dusk, layout, watercolorPlan),
         )
       : null;
 
@@ -7232,27 +7283,33 @@ export function renderGardenScene(
     } else {
       ctx.fillStyle = PAPER_BASE_HEX;
       ctx.fillRect(0, 0, w, h);
-      drawStaticSkyLayer(ctx, metrics, palette, season, dusk, watercolorPlan);
+      drawStaticSkyLayer(ctx, westMetrics, palette, season, dusk, watercolorPlan);
     }
 
     // Animated sky elements drift behind the rolling hills
-    drawDynamicSkyElements(ctx, metrics, palette, season, dusk, timeSec, layout);
+    drawDynamicSkyElements(ctx, westMetrics, palette, season, dusk, timeSec, layout);
 
     if (cachedLayers) {
       ctx.drawImage(cachedLayers.landscapeCanvas, 0, 0, w, h);
     } else {
-      drawStaticLandscapeLayer(ctx, metrics, palette, season, dusk, layout, watercolorPlan);
+      drawStaticLandscapeLayer(ctx, westMetrics, palette, season, dusk, layout, watercolorPlan);
     }
 
     // Dynamic horizon & ground details: curling cottage chimney smoke, fence lights, pond motion
-    drawBackgroundCottageSmoke(ctx, metrics, season, dusk, timeSec);
-    drawFenceFairyLights(ctx, metrics, palette, season, dusk, timeSec);
-    drawDynamicPondDetails(ctx, metrics, palette, season, dusk, timeSec);
+    drawBackgroundCottageSmoke(ctx, westMetrics, season, dusk, timeSec);
+    drawFenceFairyLights(ctx, westMetrics, palette, season, dusk, timeSec);
+    drawDynamicPondDetails(ctx, westMetrics, palette, season, dusk, timeSec);
+    ctx.restore();
+
+    if (isEastGarden) {
+      drawEastGardenWatercolorGlaze(ctx, w, h, season, dusk);
+    }
   }
 
+  const sectionAnchors = anchorsForSection(section);
   const occupiedAnchorIds = new Set(memories.map((m) => m.anchorId));
 
-  for (const anchor of GARDEN_ANCHORS) {
+  for (const anchor of sectionAnchors) {
     if (!occupiedAnchorIds.has(anchor.id)) {
       drawEmptyAnchor(
         ctx,
@@ -7266,20 +7323,20 @@ export function renderGardenScene(
     }
   }
 
-  // Depth-sort memories (and procedural midground props only when using procedural fallback)
+  // Depth-sort memories (and procedural midground props only when using procedural fallback in West Garden)
   type DepthItem =
     | { kind: 'prop'; y: number; prop: GardenPropSpec }
     | { kind: 'memory'; y: number; memory: Memory; anchor: PlantAnchor };
 
   const depthItems: DepthItem[] = [];
-  if (!useIllustratedBackground) {
+  if (!useIllustratedBackground && !isEastGarden) {
     for (const prop of layout.props) {
       depthItems.push({ kind: 'prop', y: prop.y, prop });
     }
   }
   for (const memory of memories) {
     const anchor = findAnchor(memory.anchorId);
-    if (anchor) {
+    if (anchor && anchor.section === section) {
       depthItems.push({ kind: 'memory', y: anchor.y, memory, anchor });
     }
   }
@@ -7446,15 +7503,17 @@ export function hitTestEmptyAnchor(
   width: number,
   height: number,
   occupiedAnchorIds: ReadonlySet<string>,
+  section: GardenSection = 'west',
 ): PlantAnchor | null {
-  const metrics = getSceneMetrics(width, height);
+  const metrics = getSceneMetrics(width, height, section);
+  const anchors = anchorsForSection(section);
   const radius = Math.max(MIN_EMPTY_ANCHOR_HIT_RADIUS, 24 * metrics.scale);
   const maxDistSq = radius * radius;
   let bestAnchor: PlantAnchor | null = null;
   let bestDistSq = maxDistSq;
 
-  for (let i = GARDEN_ANCHORS.length - 1; i >= 0; i -= 1) {
-    const anchor = GARDEN_ANCHORS[i];
+  for (let i = anchors.length - 1; i >= 0; i -= 1) {
+    const anchor = anchors[i];
     if (occupiedAnchorIds.has(anchor.id)) continue;
     const { x: ax, y: ay } = metrics.projectPoint(anchor.x, anchor.y);
     const dx = x - ax;
@@ -7537,16 +7596,18 @@ export function findNearestEmptyAnchorForGroundClick(
   width: number,
   height: number,
   occupiedAnchorIds: ReadonlySet<string>,
+  section: GardenSection = 'west',
 ): PlantAnchor | null {
-  const metrics = getSceneMetrics(width, height);
+  const metrics = getSceneMetrics(width, height, section);
   if (y < metrics.horizonY * 0.99) return null;
   if (isPointInsideProjectedPond(x, y, metrics)) return null;
 
   const { nx, ny } = unprojectGroundPoint(x, y, metrics);
+  const layoutNx = section === 'east' ? 1 - nx : nx;
   const layout = getGardenDecorationLayout();
-  const inBed = isPointInsideAnyBed(nx, ny, layout);
-  const inGroveRidge = !inBed && ny <= 0.525 && nx >= 0.24 && nx <= 0.78;
-  const eligible = anchorsForKind(inGroveRidge ? 'milestone' : 'photo');
+  const inBed = isPointInsideAnyBed(layoutNx, ny, layout);
+  const inGroveRidge = !inBed && ny <= 0.525 && layoutNx >= 0.24 && layoutNx <= 0.78;
+  const eligible = anchorsForKind(inGroveRidge ? 'milestone' : 'photo', section);
 
   let bestAnchor: PlantAnchor | null = null;
   let bestDistSq = Infinity;

@@ -17,12 +17,14 @@ import {
 } from './lib/auth';
 import { backendConfigFromImportMeta, type BackendConfig } from './lib/backendConfig';
 import {
-  GARDEN_ANCHORS,
+  anchorSection,
   defaultDemoSeason,
   formatBilingualDate,
+  getSectionCounts,
+  isWestGardenFull,
   seasonFromDate,
 } from './lib/garden';
-import { UI_COPY, pickText } from './lib/i18n';
+import { SECTION_LABELS, UI_COPY, pickText } from './lib/i18n';
 import {
   AmplifyMemoryStore,
   LocalCaptionService,
@@ -33,7 +35,14 @@ import {
   type MemoryStore,
   type StorageLike,
 } from './lib/storage';
-import type { LocaleMode, Memory, NewMemoryInput, PlantAnchor, Season } from './types';
+import type {
+  GardenSection,
+  LocaleMode,
+  Memory,
+  NewMemoryInput,
+  PlantAnchor,
+  Season,
+} from './types';
 
 export const DEFAULT_LOCALE: LocaleMode = 'en';
 
@@ -42,6 +51,29 @@ export interface AppProps {
   initialUser?: AuthUser | null;
   authService?: AuthService | null;
   hintStorage?: StorageLike | null;
+  initialEastGardenUnlocked?: boolean;
+  initialSection?: GardenSection;
+}
+
+export function shouldPromptEastGardenUnlock(input: {
+  occupiedAnchorIds: ReadonlySet<string>;
+  eastGardenUnlocked: boolean;
+}): boolean {
+  return !input.eastGardenUnlocked && isWestGardenFull(input.occupiedAnchorIds);
+}
+
+async function resolveStoreEastGardenUnlocked(
+  store: MemoryStore,
+  memories: readonly Memory[],
+): Promise<boolean> {
+  if (memories.some((m) => anchorSection(m.anchorId) === 'east')) {
+    return true;
+  }
+  try {
+    return await store.getEastGardenUnlocked();
+  } catch {
+    return false;
+  }
 }
 
 export async function plantMemoryAndDismissHint(
@@ -66,16 +98,18 @@ export async function loadGardenMemories(
   primaryStore: MemoryStore,
   fallbackStore: MemoryStore,
   isCloud: boolean,
-): Promise<{ memories: Memory[]; usedFallback: boolean }> {
+): Promise<{ memories: Memory[]; eastGardenUnlocked: boolean; usedFallback: boolean }> {
   try {
     const memories = await primaryStore.list();
-    return { memories, usedFallback: false };
+    const eastGardenUnlocked = await resolveStoreEastGardenUnlocked(primaryStore, memories);
+    return { memories, eastGardenUnlocked, usedFallback: false };
   } catch {
     if (!isCloud) {
-      return { memories: [], usedFallback: false };
+      return { memories: [], eastGardenUnlocked: false, usedFallback: false };
     }
     const memories = await fallbackStore.list();
-    return { memories, usedFallback: true };
+    const eastGardenUnlocked = await resolveStoreEastGardenUnlocked(fallbackStore, memories);
+    return { memories, eastGardenUnlocked, usedFallback: true };
   }
 }
 
@@ -89,6 +123,8 @@ export function App({
   initialUser = null,
   authService: injectedAuthService,
   hintStorage,
+  initialEastGardenUnlocked = false,
+  initialSection = 'west',
 }: AppProps) {
   const backendConfig = useMemo(
     () => (injectedBackendConfig === undefined ? backendConfigFromImportMeta() : injectedBackendConfig),
@@ -146,6 +182,10 @@ export function App({
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
   const [plantModalOpen, setPlantModalOpen] = useState(false);
   const [eastGardenOpen, setEastGardenOpen] = useState(false);
+  const [eastGardenUnlocked, setEastGardenUnlocked] = useState(initialEastGardenUnlocked);
+  const [activeSection, setActiveSection] = useState<GardenSection>(
+    initialEastGardenUnlocked ? initialSection : 'west',
+  );
   const [preferredAnchor, setPreferredAnchor] = useState<PlantAnchor | null>(null);
   const [showFirstVisitHint, setShowFirstVisitHint] = useState(
     () => !isFirstVisitHintDismissed(hintStorage),
@@ -191,9 +231,13 @@ export function App({
     }
 
     loadGardenMemories(targetStore, localMemoryStore, targetIsCloud).then(
-      ({ memories: loaded, usedFallback }) => {
+      ({ memories: loaded, eastGardenUnlocked: unlocked, usedFallback }) => {
         if (cancelled) return;
         setMemories(loaded);
+        setEastGardenUnlocked(unlocked);
+        if (!unlocked) {
+          setActiveSection('west');
+        }
         if (usedFallback) {
           setUser(null);
           setCloudFallback(true);
@@ -209,6 +253,16 @@ export function App({
   const occupiedAnchorIds = useMemo(
     () => new Set(memories.map((m) => m.anchorId)),
     [memories],
+  );
+
+  const westCounts = useMemo(
+    () => getSectionCounts(occupiedAnchorIds, 'west'),
+    [occupiedAnchorIds],
+  );
+
+  const eastCounts = useMemo(
+    () => getSectionCounts(occupiedAnchorIds, 'east'),
+    [occupiedAnchorIds],
   );
 
   const selectedMemory = useMemo(
@@ -235,9 +289,52 @@ export function App({
   const handlePlant = async (input: NewMemoryInput) => {
     const planted = await plantMemoryAndDismissHint(activeMemoryStore, input, hintStorage);
     setShowFirstVisitHint(false);
+    const nextOccupied = new Set(occupiedAnchorIds);
+    nextOccupied.add(planted.anchorId);
     setMemories((prev) => [...prev, planted]);
     recordTimestamp(setRecentPlantedIds, planted.id);
+    setActiveSection(anchorSection(planted.anchorId));
     setSelectedMemoryId(planted.id);
+    if (shouldPromptEastGardenUnlock({ occupiedAnchorIds: nextOccupied, eastGardenUnlocked })) {
+      setEastGardenOpen(true);
+    }
+  };
+
+  const handleOpenPlantModal = () => {
+    if (shouldPromptEastGardenUnlock({ occupiedAnchorIds, eastGardenUnlocked })) {
+      setEastGardenOpen(true);
+      return;
+    }
+    if (activeSection === 'west' && isWestGardenFull(occupiedAnchorIds) && eastGardenUnlocked) {
+      setActiveSection('east');
+    }
+    setPreferredAnchor(null);
+    setPlantModalOpen(true);
+  };
+
+  const handleEastBeaconClick = () => {
+    if (eastGardenUnlocked) {
+      setActiveSection('east');
+      setSelectedMemoryId(null);
+      return;
+    }
+    setEastGardenOpen(true);
+  };
+
+  const handleConfirmUnlockEastGarden = async () => {
+    await activeMemoryStore.unlockEastGarden();
+    setEastGardenUnlocked(true);
+    setActiveSection('east');
+    setSelectedMemoryId(null);
+  };
+
+  const handleSelectSection = (nextSection: GardenSection) => {
+    if (nextSection === 'east' && !eastGardenUnlocked) {
+      setEastGardenOpen(true);
+      return;
+    }
+    setActiveSection(nextSection);
+    setSelectedMemoryId(null);
   };
 
   const handleWater = async (memoryId: string, note: string) => {
@@ -250,6 +347,8 @@ export function App({
     if (!activeMemoryStore.resetDemo) return;
     const reset = await activeMemoryStore.resetDemo();
     setMemories(reset);
+    setEastGardenUnlocked(false);
+    setActiveSection('west');
     setSelectedMemoryId(null);
   };
 
@@ -299,10 +398,7 @@ export function App({
           <button
             type="button"
             className="primary-btn"
-            onClick={() => {
-              setPreferredAnchor(null);
-              setPlantModalOpen(true);
-            }}
+            onClick={handleOpenPlantModal}
           >
             + {pickText(UI_COPY.plantMemory, locale)}
           </button>
@@ -361,6 +457,8 @@ export function App({
       <main className="garden-main">
         <GardenCanvas
           memories={memories}
+          section={activeSection}
+          eastGardenUnlocked={eastGardenUnlocked}
           season={season}
           dusk={dusk}
           referenceDate={today}
@@ -373,7 +471,7 @@ export function App({
             setPreferredAnchor(anchor);
             setPlantModalOpen(true);
           }}
-          onOpenEastGarden={() => setEastGardenOpen(true)}
+          onOpenEastGarden={handleEastBeaconClick}
         />
 
         <div className="scrubber-dock">
@@ -386,6 +484,38 @@ export function App({
             onSelectToday={handleSelectToday}
             onToggleDusk={() => setDusk((prev) => !prev)}
           />
+
+          {eastGardenUnlocked && (
+            <div
+              className="garden-section-switcher"
+              role="tablist"
+              aria-label={pickText(UI_COPY.gardenSectionSwitcherLabel, locale)}
+            >
+              {(
+                [
+                  ['west', westCounts],
+                  ['east', eastCounts],
+                ] as const
+              ).map(([wing, counts]) => {
+                const isSelected = activeSection === wing;
+                return (
+                  <button
+                    key={wing}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    className={`section-tab ${isSelected ? 'is-active' : ''}`}
+                    onClick={() => handleSelectSection(wing)}
+                  >
+                    <span>{pickText(SECTION_LABELS[wing], locale)}</span>
+                    <span className="section-count">
+                      {counts.planted}/{counts.total}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <FirstVisitHint
@@ -437,6 +567,7 @@ export function App({
 
       <PlantMemoryModal
         open={plantModalOpen}
+        section={activeSection}
         initialAnchor={preferredAnchor}
         occupiedAnchorIds={occupiedAnchorIds}
         locale={locale}
@@ -448,10 +579,11 @@ export function App({
 
       <EastGardenModal
         open={eastGardenOpen}
-        plantedCount={occupiedAnchorIds.size}
-        totalSpots={GARDEN_ANCHORS.length}
+        plantedCount={westCounts.planted}
+        totalSpots={westCounts.total}
         locale={locale}
         onClose={() => setEastGardenOpen(false)}
+        onConfirm={handleConfirmUnlockEastGarden}
       />
 
       {authService && (

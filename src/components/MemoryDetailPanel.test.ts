@@ -186,4 +186,33 @@ describe('MemoryDetailPanel growth visibility', () => {
     expect(enHtml).toContain('Fully grown');
     expect(enHtml).toContain('+14 days');
   });
+
+  it('displays East Garden section, anchor label, and identical growth visibility for an East Garden memory', () => {
+    const eastMemory = {
+      ...seeds[0],
+      id: 'mem-east-lotus',
+      anchorId: 'east-pond-lotus',
+      titleEn: 'Morning Lotus',
+      titleCn: '晨荷',
+      plantedAt: '2026-12-01T12:00:00Z',
+      waterings: [],
+    };
+
+    const enHtml = renderToStaticMarkup(
+      createElement(MemoryDetailPanel, {
+        memory: eastMemory,
+        referenceDate,
+        locale: 'en',
+        mediaStore: noopMediaStore,
+        onClose: () => {},
+        onWater: async () => {},
+      }),
+    );
+
+    expect(enHtml).toContain('East Garden');
+    expect(enHtml).toContain('Pond Edge');
+    expect(enHtml).toContain('Lotus Reed Bank');
+    expect(enHtml).toContain('Seedling (2/5)');
+    expect(enHtml).toContain('14 days grown');
+  });
 });

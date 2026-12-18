@@ -9,6 +9,7 @@ import {
 import {
   KIND_LABELS,
   SEASON_LABELS,
+  SECTION_LABELS,
   STAGE_LABELS,
   UI_COPY,
   ZONE_LABELS,
@@ -233,6 +234,9 @@ export function MemoryDetailPanel({
           <div>
             <dt>{pickText(UI_COPY.location, locale)}</dt>
             <dd>
+              {anchor.section === 'east'
+                ? `${pickText(SECTION_LABELS.east, locale)} · `
+                : ''}
               {pickText(ZONE_LABELS[anchor.zone], locale)} ·{' '}
               {pickText({ en: anchor.labelEn, zh: anchor.labelCn }, locale)}
             </dd>

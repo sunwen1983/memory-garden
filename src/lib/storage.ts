@@ -16,6 +16,8 @@ export interface MemoryStore {
     memoryId: string,
     watering: { kind: Watering['kind']; body: string; mediaKey?: string },
   ): Promise<Memory>;
+  getEastGardenUnlocked(gardenId?: string): Promise<boolean>;
+  unlockEastGarden(gardenId?: string): Promise<void>;
   resetDemo?(): Promise<Memory[]>;
 }
 
@@ -39,6 +41,7 @@ export interface CaptionService {
 }
 
 const MEMORIES_STORAGE_KEY = 'memory-garden:memories:v1';
+export const EAST_GARDEN_STORAGE_KEY = 'memory-garden:east-garden-unlocked:v1';
 const MEDIA_STORAGE_PREFIX = 'memory-garden:media:v1:';
 const MAX_LOCALSTORAGE_MEDIA_BYTES = 750 * 1024; // Avoid blowing localStorage quota
 
@@ -88,6 +91,7 @@ export class LocalMemoryStore implements MemoryStore {
   private readonly storage: StorageLike | null;
   private readonly seedFactory: () => Memory[];
   private memoryCache: Memory[] | null = null;
+  private eastGardenUnlockedCache: boolean | null = null;
 
   constructor(
     storage: StorageLike | null = getBrowserStorage(),
@@ -182,9 +186,25 @@ export class LocalMemoryStore implements MemoryStore {
     return structuredClone(target);
   }
 
+  async getEastGardenUnlocked(): Promise<boolean> {
+    if (this.eastGardenUnlockedCache !== null) {
+      return this.eastGardenUnlockedCache;
+    }
+    const stored = this.storage?.getItem(EAST_GARDEN_STORAGE_KEY);
+    this.eastGardenUnlockedCache = stored === '1' || stored === 'true';
+    return this.eastGardenUnlockedCache;
+  }
+
+  async unlockEastGarden(): Promise<void> {
+    this.eastGardenUnlockedCache = true;
+    this.storage?.setItem(EAST_GARDEN_STORAGE_KEY, '1');
+  }
+
   async resetDemo(): Promise<Memory[]> {
     this.memoryCache = this.seedFactory();
+    this.eastGardenUnlockedCache = false;
     this.persist();
+    this.storage?.setItem(EAST_GARDEN_STORAGE_KEY, '0');
     return structuredClone(this.memoryCache);
   }
 }
@@ -276,6 +296,7 @@ export interface AmplifyFilterQuery extends AmplifyLeafQuery {
 export interface AmplifyTableQuery {
   select(columns?: string): AmplifyFilterQuery;
   insert(values: Record<string, unknown>): AmplifyFilterQuery;
+  update(values: Record<string, unknown>): AmplifyFilterQuery;
 }
 
 export interface AmplifyDataClient {
@@ -367,6 +388,7 @@ export class AmplifyMemoryStore implements MemoryStore {
   private client: AmplifyDataClient | null;
   private readonly clientFactory: AmplifyClientFactory;
   private cachedGardenId: string | null = null;
+  private cachedEastGardenUnlocked: boolean | null = null;
   private gardenIdPromise: Promise<string> | null = null;
 
   constructor(
@@ -402,35 +424,39 @@ export class AmplifyMemoryStore implements MemoryStore {
       const client = this.getClient();
       const { data, error } = await client
         .from('gardens')
-        .select('id')
+        .select('id, east_garden_unlocked')
         .limit(1);
 
       if (error) {
         throw new Error(error.message);
       }
 
-      const rows = Array.isArray(data) ? (data as Array<{ id: string }>) : [];
+      const rows = Array.isArray(data)
+        ? (data as Array<{ id: string; east_garden_unlocked?: boolean | null }>)
+        : [];
       if (rows.length > 0) {
         this.cachedGardenId = rows[0].id;
+        this.cachedEastGardenUnlocked = Boolean(rows[0].east_garden_unlocked);
         return this.cachedGardenId;
       }
 
       const { data: created, error: insertError } = await client
         .from('gardens')
         .insert({ name: 'My Garden' })
-        .select('id')
+        .select('id, east_garden_unlocked')
         .single();
 
       if (insertError) {
         throw new Error(insertError.message);
       }
 
-      const createdGarden = created as { id: string } | null;
+      const createdGarden = created as { id: string; east_garden_unlocked?: boolean | null } | null;
       if (!createdGarden?.id) {
         throw new Error('Failed to create default garden');
       }
 
       this.cachedGardenId = createdGarden.id;
+      this.cachedEastGardenUnlocked = Boolean(createdGarden.east_garden_unlocked);
       return this.cachedGardenId;
     })().catch((err) => {
       this.gardenIdPromise = null;
@@ -526,6 +552,40 @@ export class AmplifyMemoryStore implements MemoryStore {
     }
 
     return mapMemoryRow(data as MemoryRow);
+  }
+
+  async getEastGardenUnlocked(gardenId?: string): Promise<boolean> {
+    if (gardenId && gardenId !== this.cachedGardenId) {
+      const { data, error } = await this.getClient()
+        .from('gardens')
+        .select('east_garden_unlocked')
+        .eq('id', gardenId)
+        .single();
+      if (error) {
+        throw new Error(error.message);
+      }
+      const row = data as { east_garden_unlocked?: boolean | null } | null;
+      return Boolean(row?.east_garden_unlocked);
+    }
+
+    await this.resolveGardenId();
+    return Boolean(this.cachedEastGardenUnlocked);
+  }
+
+  async unlockEastGarden(gardenId?: string): Promise<void> {
+    const targetGardenId = await this.resolveGardenId(gardenId);
+    const { error } = await this.getClient()
+      .from('gardens')
+      .update({ east_garden_unlocked: true })
+      .eq('id', targetGardenId);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    if (!gardenId || gardenId === this.cachedGardenId) {
+      this.cachedEastGardenUnlocked = true;
+    }
   }
 }
 

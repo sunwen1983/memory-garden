@@ -7,12 +7,14 @@ import {
   loadGardenMemories,
   plantMemoryAndDismissHint,
   restoreSessionUser,
+  shouldPromptEastGardenUnlock,
 } from './App';
 import {
   FIRST_VISIT_HINT_STORAGE_KEY,
   isFirstVisitHintDismissed,
 } from './components/FirstVisitHint';
 import type { AuthService } from './lib/auth';
+import { EAST_GARDEN_ANCHORS, GARDEN_ANCHORS } from './lib/garden';
 import { LocalMemoryStore, type MemoryStore, type StorageLike } from './lib/storage';
 
 const stubAuthService: AuthService = {
@@ -108,10 +110,16 @@ describe('App auth UI wiring', () => {
       list: vi.fn(async () => []),
       plant: vi.fn(),
       water: vi.fn(),
+      getEastGardenUnlocked: vi.fn(async () => false),
+      unlockEastGarden: vi.fn(async () => {}),
     };
 
     const cloudEmpty = await loadGardenMemories(emptyCloudStore, demoStore, true);
-    expect(cloudEmpty).toEqual({ memories: [], usedFallback: false });
+    expect(cloudEmpty).toEqual({
+      memories: [],
+      eastGardenUnlocked: false,
+      usedFallback: false,
+    });
 
     const brokenCloudStore: MemoryStore = {
       list: vi.fn(async () => {
@@ -119,9 +127,12 @@ describe('App auth UI wiring', () => {
       }),
       plant: vi.fn(),
       water: vi.fn(),
+      getEastGardenUnlocked: vi.fn(async () => false),
+      unlockEastGarden: vi.fn(async () => {}),
     };
     const fallback = await loadGardenMemories(brokenCloudStore, demoStore, true);
     expect(fallback.usedFallback).toBe(true);
+    expect(fallback.eastGardenUnlocked).toBe(false);
     expect(fallback.memories.length).toBeGreaterThanOrEqual(8);
   });
 });
@@ -168,5 +179,71 @@ describe('App first-visit hint integration', () => {
 
     expect(planted.titleEn).toBe('Morning Tea');
     expect(isFirstVisitHintDismissed(storage)).toBe(true);
+  });
+});
+
+describe('App East Garden expansion flow and scene switcher', () => {
+  it('prompts East Garden unlock only when all 16 West plots are full and East Garden is still locked', () => {
+    const fifteenWest = new Set(GARDEN_ANCHORS.slice(0, 15).map((a) => a.id));
+    const allSixteenWest = new Set(GARDEN_ANCHORS.map((a) => a.id));
+
+    expect(
+      shouldPromptEastGardenUnlock({ occupiedAnchorIds: fifteenWest, eastGardenUnlocked: false }),
+    ).toBe(false);
+    expect(
+      shouldPromptEastGardenUnlock({ occupiedAnchorIds: allSixteenWest, eastGardenUnlocked: false }),
+    ).toBe(true);
+    expect(
+      shouldPromptEastGardenUnlock({ occupiedAnchorIds: allSixteenWest, eastGardenUnlocked: true }),
+    ).toBe(false);
+  });
+
+  it('loads persisted eastGardenUnlocked state from store and infers unlock if east-* memories already exist', async () => {
+    const fallbackStore = new LocalMemoryStore(null, []);
+    const unlockedStore = new LocalMemoryStore(null, []);
+    await unlockedStore.unlockEastGarden();
+
+    const loadedUnlocked = await loadGardenMemories(unlockedStore, fallbackStore, false);
+    expect(loadedUnlocked.eastGardenUnlocked).toBe(true);
+
+    // Even if flag returns false, existing memory on an east-* anchor keeps East Garden unlocked
+    const eastOnlyStore: MemoryStore = {
+      list: async () => [
+        {
+          id: 'mem-east-1',
+          gardenId: 'g-1',
+          kind: 'note',
+          titleEn: 'East Note',
+          titleCn: '东园手记',
+          bodyEn: '',
+          bodyCn: '',
+          anchorId: EAST_GARDEN_ANCHORS[0].id,
+          plantSeed: 101,
+          plantedAt: '2026-12-17T12:00:00Z',
+          waterings: [],
+        },
+      ],
+      plant: vi.fn(),
+      water: vi.fn(),
+      getEastGardenUnlocked: async () => false,
+      unlockEastGarden: async () => {},
+    };
+    const inferred = await loadGardenMemories(eastOnlyStore, fallbackStore, true);
+    expect(inferred.eastGardenUnlocked).toBe(true);
+  });
+
+  it('hides the West/East garden switcher when locked and shows West/East tabs when unlocked', () => {
+    const lockedHtml = renderToStaticMarkup(
+      createElement(App, { initialEastGardenUnlocked: false }),
+    );
+    expect(lockedHtml).not.toContain('role="tablist"');
+
+    const unlockedHtml = renderToStaticMarkup(
+      createElement(App, { initialEastGardenUnlocked: true, initialSection: 'east' }),
+    );
+    expect(unlockedHtml).toContain('role="tablist"');
+    expect(unlockedHtml).toContain('West Garden');
+    expect(unlockedHtml).toContain('East Garden');
+    expect(unlockedHtml).toContain('data-garden-section="east"');
   });
 });

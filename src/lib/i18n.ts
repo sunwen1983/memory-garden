@@ -1,4 +1,4 @@
-import type { GardenZone, GrowthStage, LocaleMode, MemoryKind, Season } from '../types';
+import type { GardenSection, GardenZone, GrowthStage, LocaleMode, MemoryKind, Season } from '../types';
 
 export interface BilingualPair {
   en: string;
@@ -41,6 +41,11 @@ export const ZONE_LABELS: Record<GardenZone, BilingualPair> = {
   bed: { en: 'Garden Bed', zh: '花床' },
   grove: { en: 'Milestone Grove', zh: '纪念林' },
   pond: { en: 'Pond Edge', zh: '池畔' },
+};
+
+export const SECTION_LABELS: Record<GardenSection, BilingualPair> = {
+  west: { en: 'West Garden', zh: '西园' },
+  east: { en: 'East Garden', zh: '东园' },
 };
 
 export const UI_COPY = {
@@ -150,20 +155,31 @@ export const UI_COPY = {
     zh: '暂时无法连接云端花园，先为你展示示例花园。',
   },
   eastGardenTitle: { en: 'East Garden', zh: '东园扩展' },
-  eastGardenComingSoon: { en: 'Coming Soon', zh: '即将开放' },
+  eastGardenExpansionBadge: { en: '16 New Plots', zh: '新增 16 处花圃' },
   eastGardenBeaconLabel: {
-    en: 'East Garden — Expansion coming soon',
-    zh: '东园扩展 — 即将开放',
+    en: 'East Garden — Unlock expansion',
+    zh: '东园扩展 — 开启东园',
   },
-  eastGardenTeaserBody: {
-    en: 'When all 16 spots in this garden are filled, the gate beyond the arbor unlocks the East Garden with new family plots — coming soon.',
-    zh: '当这座花园的 16 处位置全部种满后，花拱门外的小门将开启东园，带来全新家族花圃——即将开放。',
+  eastGardenEnterLabel: {
+    en: 'Enter East Garden',
+    zh: '进入东园',
+  },
+  eastGardenIntroBody: {
+    en: 'Beyond the eastern arbor lies a quiet sanctuary with 16 new planting spots across a grove ridge, flower terraces, winding stone path, and pond edge. Unlock the East Garden anytime to expand your family garden.',
+    zh: '花拱门外是一片静谧的新天地，包含林坡、花床、石径与池畔共 16 处全新种植位。随时开启东园，延续家族的记忆花圃。',
   },
   eastGardenFullBody: {
-    en: 'All 16 spots are full! The East Garden expansion unlocks beyond the arbor soon — stay tuned for new family plots.',
-    zh: '16 处位置已全部种满！花拱门外的东园扩展即将开放，敬请期待全新的家族花圃。',
+    en: 'All 16 spots in the West Garden are full! Unlock the East Garden beyond the arbor for 16 new family plots across grove, beds, path, and pond.',
+    zh: '西园的 16 处位置已全部种满！开启花拱门外的东园，即可在林坡、花床、石径与池畔新增 16 处家族花圃。',
   },
-  eastGardenPlantedLabel: { en: 'Garden spots planted', zh: '当前花园已种位置' },
+  eastGardenPlantedLabel: { en: 'West Garden spots planted', zh: '西园已种位置' },
+  eastGardenUnlockCta: { en: 'Unlock East Garden', zh: '开启东园' },
+  eastGardenUnlocking: { en: 'Opening gate…', zh: '正在开启东门……' },
+  eastGardenUnlockError: {
+    en: 'Could not save East Garden unlock state. Please try again.',
+    zh: '保存东园开启状态失败，请稍后重试。',
+  },
+  gardenSectionSwitcherLabel: { en: 'Garden wing', zh: '花园分区' },
 } as const;
 
 export function formatDaysGrown(
