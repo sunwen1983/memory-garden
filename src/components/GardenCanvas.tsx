@@ -10,6 +10,11 @@ import {
   renderGardenScene,
   type PlantHitBox,
 } from '../lib/plantRenderer';
+import {
+  preloadSeasonBackgrounds,
+  type SeasonBackgroundImages,
+  type SeasonTransitionState,
+} from '../lib/seasonBackgrounds';
 import type { LocaleMode, Memory, PlantAnchor, Season } from '../types';
 
 export type GardenCanvasClickTarget =
@@ -103,6 +108,13 @@ export function GardenCanvas({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hitBoxesRef = useRef<PlantHitBox[]>([]);
   const sizeRef = useRef({ width: 1080, height: 620 });
+  const backgroundImagesRef = useRef<SeasonBackgroundImages>({});
+  const prevSeasonRef = useRef<Season>(season);
+  const seasonTransitionRef = useRef<SeasonTransitionState>({
+    fromSeason: season,
+    toSeason: season,
+    startMs: 0,
+  });
 
   const [stageSize, setStageSize] = useState({ width: 1080, height: 620 });
   const [reducedMotion, setReducedMotion] = useState(false);
@@ -140,6 +152,25 @@ export function GardenCanvas({
     }
     return undefined;
   }, []);
+
+  useEffect(() => {
+    const preloaded = preloadSeasonBackgrounds();
+    backgroundImagesRef.current = preloaded.images;
+    return () => {
+      preloaded.dispose();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (prevSeasonRef.current !== season) {
+      seasonTransitionRef.current = {
+        fromSeason: prevSeasonRef.current,
+        toSeason: season,
+        startMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+      };
+      prevSeasonRef.current = season;
+    }
+  }, [season]);
 
   // Keep latest render props in a ref so the RAF loop never restarts on hover/state churn
   const stateRef = useRef({
@@ -219,6 +250,8 @@ export function GardenCanvas({
           recentWateredIds: s.recentWateredIds,
           nowMs,
           reducedMotion: s.reducedMotion,
+          backgroundImages: backgroundImagesRef.current,
+          seasonTransition: seasonTransitionRef.current,
         });
         ctx.restore();
       }

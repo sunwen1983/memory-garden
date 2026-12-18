@@ -9,6 +9,8 @@ import {
   findNearestEmptyAnchorForGroundClick,
   generatePaperSubstrateField,
   getGardenDecorationLayout,
+  getIllustratedOverlayConfig,
+  getPlantWatercolorStyle,
   getSceneMetrics,
   getSeasonPalette,
   getStaticLayerCacheKey,
@@ -969,7 +971,7 @@ describe('findNearestEmptyAnchorForGroundClick', () => {
     expect(bedTarget!.id).toBe('bed-terrace');
 
     // Clicking upper grove ridge picks nearest empty grove anchor
-    const groveClick = metrics.projectPoint(0.68, 0.48);
+    const groveClick = metrics.projectPoint(0.72, 0.48);
     const groveTarget = findNearestEmptyAnchorForGroundClick(
       groveClick.x,
       groveClick.y,
@@ -1004,5 +1006,205 @@ describe('findNearestEmptyAnchorForGroundClick', () => {
         expect(found?.id, `${anchor.id} at ${vp.width}x${vp.height} should be reachable`).toBe(anchor.id);
       }
     }
+  });
+});
+
+function hexSaturation(hex: string): number {
+  const [r, g, b] = parseHexRgb(hex).map((v) => v / 255);
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  if (max === min) return 0;
+  const l = (max + min) / 2;
+  return l > 0.5 ? (max - min) / (2 - max - min) : (max - min) / (max + min);
+}
+
+describe('softened watercolor plant rendering', () => {
+  it('provides muted seasonal palettes, translucent washes, soft edge blur, and delicate pencil accents without hard outlines', () => {
+    for (const season of ALL_SEASONS) {
+      const style = getPlantWatercolorStyle(season, false);
+      const duskStyle = getPlantWatercolorStyle(season, true);
+
+      // Translucent watercolor washes & soft feathered edges
+      expect(style.washAlpha).toBeGreaterThanOrEqual(0.28);
+      expect(style.washAlpha).toBeLessThanOrEqual(0.56);
+      expect(style.dabAlpha).toBeGreaterThanOrEqual(0.42);
+      expect(style.dabAlpha).toBeLessThanOrEqual(0.72);
+      expect(style.edgeBlurPx).toBeGreaterThanOrEqual(3);
+      expect(style.edgeBlurPx).toBeLessThanOrEqual(12);
+      expect(style.pencilStrokeAlpha).toBeGreaterThan(0.15);
+      expect(style.pencilStrokeAlpha).toBeLessThanOrEqual(0.46);
+      expect(duskStyle.washAlpha).toBeLessThanOrEqual(style.washAlpha);
+
+      // Muted watercolor foliage palette harmonized with backgrounds (never neon/candy high-saturation)
+      for (const hex of [
+        style.foliageShadow,
+        style.foliageMid,
+        style.foliageLight,
+        style.evergreen,
+        style.herbLeaf,
+        style.trunkColor,
+        ...style.blossomPalette,
+      ]) {
+        expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
+        expect(
+          hexSaturation(hex),
+          `${season} plant color ${hex} should stay muted and watercolor-harmonized`,
+        ).toBeLessThanOrEqual(0.58);
+      }
+    }
+
+    // Verify rendering all 4 memory kinds applies soft edge blur on canvas without leaking blur or errors
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const memories = createDemoSeedMemories(referenceDate);
+    const { ctx, issues } = createValidatingCanvasMock();
+    let maxShadowBlurUsed = 0;
+    let softBlurDraws = 0;
+    const rawCtx = ctx as unknown as Record<string, unknown>;
+    rawCtx.shadowBlur = 0;
+    rawCtx.shadowColor = 'transparent';
+    const origFill = rawCtx.fill as () => void;
+    rawCtx.fill = () => {
+      const blur = Number(rawCtx.shadowBlur ?? 0);
+      if (blur > 0) {
+        softBlurDraws += 1;
+        maxShadowBlurUsed = Math.max(maxShadowBlurUsed, blur);
+      }
+      origFill();
+    };
+    const stateStack: Array<{ shadowBlur: unknown; shadowColor: unknown }> = [];
+    rawCtx.save = () => {
+      stateStack.push({ shadowBlur: rawCtx.shadowBlur, shadowColor: rawCtx.shadowColor });
+    };
+    rawCtx.restore = () => {
+      const prev = stateStack.pop();
+      if (prev) {
+        rawCtx.shadowBlur = prev.shadowBlur;
+        rawCtx.shadowColor = prev.shadowColor;
+      }
+    };
+
+    renderGardenScene(ctx, {
+      width: 1080,
+      height: 640,
+      season: 'spring',
+      dusk: false,
+      timeSec: 1.5,
+      referenceDate,
+      memories,
+      selectedMemoryId: null,
+      hoveredMemoryId: null,
+      hoveredAnchorId: null,
+      recentPlantedIds: new Map(),
+      recentWateredIds: new Map(),
+      nowMs: 1500,
+    });
+
+    expect(issues).toEqual([]);
+    expect(softBlurDraws).toBeGreaterThanOrEqual(memories.length);
+    expect(maxShadowBlurUsed).toBeGreaterThanOrEqual(3);
+    expect(rawCtx.shadowBlur).toBe(0);
+  });
+});
+
+describe('illustrated seasonal backgrounds, crossfade, vignette, and subtle paper texture', () => {
+  it('configures natural atmospheric washes, gentle vignette, and subtle paper texture for illustrated backgrounds', () => {
+    const metrics = getSceneMetrics(1080, 640);
+    for (const season of ALL_SEASONS) {
+      const dayOverlay = getIllustratedOverlayConfig(season, false);
+      const duskOverlay = getIllustratedOverlayConfig(season, true);
+      const proceduralPlan = getWatercolorLayerPlan(season, false, metrics);
+
+      // Subtle paper texture over pre-painted watercolor artwork (lighter than procedural wash overlay)
+      expect(dayOverlay.paperMultiplyAlpha).toBeGreaterThan(0.04);
+      expect(dayOverlay.paperMultiplyAlpha).toBeLessThanOrEqual(0.16);
+      expect(dayOverlay.paperMultiplyAlpha).toBeLessThan(proceduralPlan.compositing.toothMultiplyAlpha * 0.6);
+      expect(dayOverlay.paperOverlayAlpha).toBeGreaterThan(0.01);
+      expect(dayOverlay.paperOverlayAlpha).toBeLessThanOrEqual(0.07);
+
+      // Natural gentle edge vignette (stronger at dusk, light and airy by day)
+      expect(dayOverlay.vignetteEdgeAlpha).toBeGreaterThan(0.05);
+      expect(dayOverlay.vignetteEdgeAlpha).toBeLessThanOrEqual(0.18);
+      expect(duskOverlay.vignetteEdgeAlpha).toBeGreaterThan(dayOverlay.vignetteEdgeAlpha);
+      expect(duskOverlay.vignetteEdgeAlpha).toBeLessThanOrEqual(0.36);
+
+      // Day uses gentle sunlit wash; dusk uses twilight wash
+      expect(dayOverlay.sunWashAlpha).toBeGreaterThan(0.04);
+      expect(dayOverlay.sunWashAlpha).toBeLessThanOrEqual(0.18);
+      expect(dayOverlay.duskWashBottomAlpha).toBe(0);
+      expect(duskOverlay.duskWashBottomAlpha).toBeGreaterThan(0.2);
+      expect(duskOverlay.duskWashBottomAlpha).toBeLessThanOrEqual(0.45);
+    }
+  });
+
+  it('crossfades seasonal background images cleanly on season change and keeps all 9 plant hitboxes aligned', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const memories = createDemoSeedMemories(referenceDate);
+    const springImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+    const winterImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+    const backgroundImages = { spring: springImg, winter: winterImg };
+
+    const drawCalls: Array<{ img: unknown; alpha: number; dx: number; dy: number; dw: number; dh: number }> = [];
+    const { ctx, issues } = createValidatingCanvasMock();
+    const rawCtx = ctx as unknown as Record<string, unknown>;
+    rawCtx.drawImage = (img: unknown, dx: number, dy: number, dw: number, dh: number) => {
+      drawCalls.push({ img, alpha: Number(rawCtx.globalAlpha ?? 1), dx, dy, dw, dh });
+    };
+
+    const hitBoxes = renderGardenScene(ctx, {
+      width: 1080,
+      height: 640,
+      season: 'winter',
+      dusk: false,
+      timeSec: 2.0,
+      referenceDate,
+      memories,
+      selectedMemoryId: null,
+      hoveredMemoryId: null,
+      hoveredAnchorId: null,
+      recentPlantedIds: new Map(),
+      recentWateredIds: new Map(),
+      nowMs: 1360, // midpoint of 720ms transition starting at 1000ms
+      backgroundImages,
+      seasonTransition: { fromSeason: 'spring', toSeason: 'winter', startMs: 1000 },
+    });
+
+    expect(issues).toEqual([]);
+    expect(hitBoxes).toHaveLength(memories.length);
+
+    // Mid-crossfade must draw base spring image at alpha=1 and overlay winter image at alpha=0.5 with cover rect
+    const bgDraws = drawCalls.filter((c) => c.img === springImg || c.img === winterImg);
+    expect(bgDraws).toHaveLength(2);
+    expect(bgDraws[0].img).toBe(springImg);
+    expect(bgDraws[0].alpha).toBeCloseTo(1, 3);
+    expect(bgDraws[1].img).toBe(winterImg);
+    expect(bgDraws[1].alpha).toBeCloseTo(0.5, 3);
+    expect(bgDraws[0].dh).toBeCloseTo(640, 2);
+    expect(bgDraws[0].dw).toBeCloseTo(640 * (1600 / 900), 2);
+
+    // With reducedMotion, crossfade snaps directly to winter (only 1 background draw)
+    drawCalls.length = 0;
+    renderGardenScene(ctx, {
+      width: 1080,
+      height: 640,
+      season: 'winter',
+      dusk: true,
+      timeSec: 2.0,
+      referenceDate,
+      memories,
+      selectedMemoryId: null,
+      hoveredMemoryId: null,
+      hoveredAnchorId: null,
+      recentPlantedIds: new Map(),
+      recentWateredIds: new Map(),
+      nowMs: 1100,
+      reducedMotion: true,
+      backgroundImages,
+      seasonTransition: { fromSeason: 'spring', toSeason: 'winter', startMs: 1000 },
+    });
+
+    const reducedBgDraws = drawCalls.filter((c) => c.img === springImg || c.img === winterImg);
+    expect(reducedBgDraws).toHaveLength(1);
+    expect(reducedBgDraws[0].img).toBe(winterImg);
+    expect(reducedBgDraws[0].alpha).toBeCloseTo(1, 3);
   });
 });

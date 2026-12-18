@@ -227,4 +227,31 @@ describe('GARDEN_ANCHORS and anchorsForKind', () => {
       }
     }
   });
+
+  it('keeps all 16 anchors clear of the left cottage footprint and well-spaced on the watercolor backgrounds', () => {
+    // Across all 4 watercolor seasonal backgrounds, the left stone cottage occupies x <= 0.39, y <= 0.61
+    for (const anchor of GARDEN_ANCHORS) {
+      const insideCottage = anchor.x <= 0.39 && anchor.y <= 0.61;
+      expect(
+        insideCottage,
+        `anchor ${anchor.id} (${anchor.x}, ${anchor.y}) overlaps the left cottage on the seasonal backgrounds`,
+      ).toBe(false);
+    }
+
+    // Pond center aligns with the lower-right painted pond (y >= 0.83)
+    expect(POND_GEOMETRY.cy).toBeGreaterThanOrEqual(0.83);
+
+    // Every pair of anchors keeps clear separation so plants and hit targets do not crowd
+    for (let i = 0; i < GARDEN_ANCHORS.length; i += 1) {
+      for (let j = i + 1; j < GARDEN_ANCHORS.length; j += 1) {
+        const a = GARDEN_ANCHORS[i];
+        const b = GARDEN_ANCHORS[j];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        expect(
+          dist,
+          `anchors ${a.id} and ${b.id} are too close (${dist.toFixed(3)})`,
+        ).toBeGreaterThanOrEqual(0.085);
+      }
+    }
+  });
 });
