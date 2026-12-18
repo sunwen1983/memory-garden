@@ -174,6 +174,36 @@ describe('computePlantSpriteLayout', () => {
       }
     }
   });
+
+  it('keeps flourishing milestone trees below the grove skyline and orders category heights cleanly', () => {
+    const heightAtUnitScale = (kind: MemoryKind, stage: GrowthStage): number =>
+      computePlantSpriteLayout({ kind, stage, anchorX: 400, anchorY: 400, scale: 1 }).dh;
+
+    // Grove-heart milestone tree on a 1600x920 landscape stays well below the upper sky band
+    const groveAnchorY = 0.46 * 920;
+    const groveScale = 0.74 * Math.min(1600 / 1080, 920 / 640) * 1.95;
+    const evergreenTree = computePlantSpriteLayout({
+      kind: 'milestone',
+      stage: 4,
+      anchorX: 0.54 * 1600,
+      anchorY: groveAnchorY,
+      scale: groveScale,
+    });
+    expect(evergreenTree.dy).toBeGreaterThan(920 * 0.24);
+
+    // Spec-target heights at unit scale across milestone growth stages and flourishing categories
+    expect(heightAtUnitScale('milestone', 0)).toBeCloseTo(24, 5);
+    expect(heightAtUnitScale('milestone', 1)).toBeCloseTo(44, 5);
+    expect(heightAtUnitScale('milestone', 2)).toBeCloseTo(60, 5);
+    expect(heightAtUnitScale('milestone', 3)).toBeCloseTo(72, 5);
+    expect(heightAtUnitScale('milestone', 4)).toBeCloseTo(84.96, 5);
+
+    expect(heightAtUnitScale('photo', 3)).toBeCloseTo(45, 5);
+    expect(heightAtUnitScale('voice', 3)).toBeCloseTo(46, 5);
+    expect(heightAtUnitScale('note', 3)).toBeCloseTo(37, 5);
+    expect(heightAtUnitScale('milestone', 3)).toBeGreaterThan(heightAtUnitScale('voice', 3));
+    expect(heightAtUnitScale('photo', 3)).toBeGreaterThan(heightAtUnitScale('note', 3));
+  });
 });
 
 describe('isPlantSpriteReady & preloadPlantSprites', () => {

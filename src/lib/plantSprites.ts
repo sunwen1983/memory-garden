@@ -30,10 +30,10 @@ const KIND_TO_CATEGORY: Readonly<Record<MemoryKind, PlantSpriteCategory>> = {
 const STAGE_FOUR_SCALE_MULTIPLIER = 1.18;
 
 const BASE_HEIGHT_BY_CATEGORY: Readonly<Record<PlantSpriteCategory, readonly number[]>> = {
-  tree: [24, 58, 84, 108, 108],
-  shrub: [24, 34, 46, 58, 58],
-  grass: [24, 36, 48, 60, 60],
-  herb: [24, 28, 38, 48, 48],
+  tree: [24, 44, 60, 72, 72],
+  shrub: [20, 28, 36, 45, 45],
+  grass: [20, 29, 38, 46, 46],
+  herb: [20, 24, 30, 37, 37],
 };
 
 const FALLBACK_ASPECT_BY_KEY: Readonly<Record<PlantSpriteKey, number>> = {
