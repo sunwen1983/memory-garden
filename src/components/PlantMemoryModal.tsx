@@ -74,7 +74,7 @@ export function PlantMemoryModal({
   const [bodyCn, setBodyCn] = useState('');
   const [transcript, setTranscript] = useState('');
   const [authorLabel, setAuthorLabel] = useState('');
-  const [anchorId, setAnchorId] = useState('');
+  const [anchorId, setAnchorId] = useState(initialAnchor?.id ?? '');
   const [mediaKey, setMediaKey] = useState<string | undefined>(undefined);
   const [mediaPreviewUrl, setMediaPreviewUrl] = useState<string | null>(null);
   const [bloomColor, setBloomColor] = useState<string | undefined>(undefined);
@@ -91,6 +91,10 @@ export function PlantMemoryModal({
     return free.length > 0 ? free : allowed;
   }, [kind, occupiedAnchorIds]);
 
+  const resolvedAnchorId = eligibleAnchors.some((a) => a.id === anchorId)
+    ? anchorId
+    : (eligibleAnchors[0]?.id ?? '');
+
   useEffect(() => {
     if (!open) return;
     if (initialAnchor) {
@@ -98,13 +102,6 @@ export function PlantMemoryModal({
       setAnchorId(initialAnchor.id);
     }
   }, [open, initialAnchor]);
-
-  useEffect(() => {
-    if (!open) return;
-    if (!eligibleAnchors.some((a) => a.id === anchorId)) {
-      setAnchorId(eligibleAnchors[0]?.id ?? '');
-    }
-  }, [open, eligibleAnchors, anchorId]);
 
   if (!open) return null;
 
@@ -200,7 +197,7 @@ export function PlantMemoryModal({
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!anchorId || (!titleEn.trim() && !titleCn.trim())) return;
+    if (!resolvedAnchorId || (!titleEn.trim() && !titleCn.trim())) return;
     setSubmitting(true);
     try {
       const caption = await captionService.suggestBilingual({
@@ -217,7 +214,7 @@ export function PlantMemoryModal({
         mediaKey,
         bloomColor,
         transcript: caption.transcript,
-        anchorId,
+        anchorId: resolvedAnchorId,
         authorLabel: authorLabel.trim() || undefined,
       });
       resetForm();
@@ -358,7 +355,7 @@ export function PlantMemoryModal({
               <label htmlFor="anchor-select">{pickText(UI_COPY.anchorLabel, locale)}</label>
               <select
                 id="anchor-select"
-                value={anchorId}
+                value={resolvedAnchorId}
                 onChange={(e) => setAnchorId(e.target.value)}
               >
                 {eligibleAnchors.map((a) => {

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   findAnchor,
   formatBilingualDate,
-  growthStage,
+  growthProgress,
   isAnniversaryBloom,
   seasonFromDate,
 } from '../lib/garden';
@@ -12,6 +12,9 @@ import {
   STAGE_LABELS,
   UI_COPY,
   ZONE_LABELS,
+  formatDaysGrown,
+  formatDaysToNextStage,
+  formatWateringBonusHint,
   pickText,
 } from '../lib/i18n';
 import type { MediaStore } from '../lib/storage';
@@ -83,11 +86,24 @@ export function MemoryDetailPanel({
 
   if (!memory) return null;
 
-  const stage = growthStage(memory.plantedAt, memory.waterings.length, referenceDate);
+  const growth = growthProgress(memory.plantedAt, memory.waterings.length, referenceDate);
+  const {
+    stage,
+    effectiveDays,
+    wateringBonusDays,
+    nextStage,
+    daysToNextStage,
+    stageProgress,
+    daysPerWatering,
+  } = growth;
   const anniversary = isAnniversaryBloom(memory, referenceDate);
   const anchor = findAnchor(memory.anchorId);
   const plantedSeason = seasonFromDate(new Date(memory.plantedAt), 'north');
   const resolvedMediaUrl = memory.mediaKey ? mediaStore.resolveUrl(memory.mediaKey) : null;
+
+  const daysGrownText = formatDaysGrown(effectiveDays, wateringBonusDays, locale);
+  const nextStageText = formatDaysToNextStage(daysToNextStage, nextStage, locale);
+  const wateringHintText = formatWateringBonusHint(daysPerWatering, locale);
 
   const isAudioMedia =
     memory.kind === 'voice' &&
@@ -189,15 +205,28 @@ export function MemoryDetailPanel({
             {pickText(SEASON_LABELS[plantedSeason], locale, ' ')}
           </dd>
         </div>
-        <div>
+        <div className="detail-growth-row">
           <dt>{pickText(UI_COPY.growthStage, locale)}</dt>
-          <dd>
-            <span className="stage-dots" aria-hidden="true">
-              {[0, 1, 2, 3, 4].map((dot) => (
-                <i key={dot} className={dot <= stage ? 'is-filled' : ''} />
-              ))}
+          <dd className="detail-growth-summary">
+            <span className="growth-stage-line">
+              <span className="stage-dots" aria-hidden="true">
+                {[0, 1, 2, 3, 4].map((dot) => (
+                  <i key={dot} className={dot <= stage ? 'is-filled' : ''} />
+                ))}
+              </span>
+              {pickText(STAGE_LABELS[stage], locale)} ({stage + 1}/5)
             </span>
-            {pickText(STAGE_LABELS[stage], locale)} ({stage + 1}/5)
+            <span className="growth-progress-track" aria-hidden="true">
+              <span
+                className="growth-progress-fill"
+                style={{ width: `${Math.round(stageProgress * 100)}%` }}
+              />
+            </span>
+            <span className="growth-subline">
+              <span>{daysGrownText}</span>
+              <span className="hint-separator">·</span>
+              <span>{nextStageText}</span>
+            </span>
           </dd>
         </div>
         {anchor && (
@@ -243,6 +272,7 @@ export function MemoryDetailPanel({
             {pickText(UI_COPY.waterSubmit, locale)}
           </button>
         </form>
+        <p className="watering-hint">{wateringHintText}</p>
         {justWatered && (
           <p className="helper-note watering-feedback" role="status">
             ✦ {pickText(UI_COPY.wateredToast, locale)}

@@ -8,7 +8,8 @@ import type {
 } from '../types';
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
-const DAYS_PER_WATERING = 14;
+export const DAYS_PER_WATERING = 14;
+const GROWTH_STAGE_THRESHOLDS: readonly number[] = [0, 7, 30, 120, 365];
 const ANNIVERSARY_WINDOW_DAYS = 7;
 const NORTH_SEASONS: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
 const EN_MONTHS = [
@@ -119,21 +120,72 @@ export function defaultDemoSeason(): Season {
   return 'spring';
 }
 
+export interface GrowthProgress {
+  /** Whole calendar days elapsed since plantedAt (clamped >= 0) */
+  ageDays: number;
+  /** Bonus growth days contributed by waterings (14 days per watering) */
+  wateringBonusDays: number;
+  /** Total effective growth days (ageDays + wateringBonusDays) */
+  effectiveDays: number;
+  /** Current growth stage 0..4 */
+  stage: GrowthStage;
+  /** Next growth stage (1..4), or null once Evergreen (4) */
+  nextStage: GrowthStage | null;
+  /** Whole days remaining to reach nextStage (0 once Evergreen) */
+  daysToNextStage: number;
+  /** Progress fraction in [0, 1] through the current stage */
+  stageProgress: number;
+  /** Effective days added by each watering */
+  daysPerWatering: number;
+}
+
+export function growthProgress(
+  plantedAt: Date | string,
+  waterings: number,
+  now: Date = new Date(),
+): GrowthProgress {
+  const plantedTime = (plantedAt instanceof Date ? plantedAt : new Date(plantedAt)).getTime();
+  const rawAgeDays = Math.max(0, (now.getTime() - plantedTime) / MS_PER_DAY);
+  const safeWaterings = Math.max(0, Math.floor(waterings));
+  const wateringBonusDays = safeWaterings * DAYS_PER_WATERING;
+  const rawEffectiveDays = rawAgeDays + wateringBonusDays;
+
+  let stage: GrowthStage = 0;
+  for (let i = GROWTH_STAGE_THRESHOLDS.length - 1; i >= 0; i -= 1) {
+    if (rawEffectiveDays >= GROWTH_STAGE_THRESHOLDS[i]) {
+      stage = i as GrowthStage;
+      break;
+    }
+  }
+
+  const nextStage: GrowthStage | null = stage < 4 ? ((stage + 1) as GrowthStage) : null;
+  const currentFloor = GROWTH_STAGE_THRESHOLDS[stage];
+  const nextThreshold = nextStage !== null ? GROWTH_STAGE_THRESHOLDS[nextStage] : null;
+  const daysToNextStage =
+    nextThreshold !== null ? Math.max(1, Math.ceil(nextThreshold - rawEffectiveDays)) : 0;
+  const stageProgress =
+    nextThreshold !== null
+      ? Math.min(1, Math.max(0, (rawEffectiveDays - currentFloor) / (nextThreshold - currentFloor)))
+      : 1;
+
+  return {
+    ageDays: Math.floor(rawAgeDays),
+    wateringBonusDays,
+    effectiveDays: Math.floor(rawEffectiveDays),
+    stage,
+    nextStage,
+    daysToNextStage,
+    stageProgress,
+    daysPerWatering: DAYS_PER_WATERING,
+  };
+}
+
 export function growthStage(
   plantedAt: Date | string,
   waterings: number,
   now: Date = new Date(),
 ): GrowthStage {
-  const plantedTime = (plantedAt instanceof Date ? plantedAt : new Date(plantedAt)).getTime();
-  const ageDays = Math.max(0, (now.getTime() - plantedTime) / MS_PER_DAY);
-  const safeWaterings = Math.max(0, Math.floor(waterings));
-  const effectiveDays = ageDays + safeWaterings * DAYS_PER_WATERING;
-
-  if (effectiveDays >= 365) return 4;
-  if (effectiveDays >= 120) return 3;
-  if (effectiveDays >= 30) return 2;
-  if (effectiveDays >= 7) return 1;
-  return 0;
+  return growthProgress(plantedAt, waterings, now).stage;
 }
 
 export function isAnniversaryBloom(

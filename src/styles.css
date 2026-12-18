@@ -213,6 +213,129 @@ body,
   cursor: pointer;
 }
 
+@keyframes stone-ring-pulse {
+  0%,
+  100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.08);
+    opacity: 0.85;
+  }
+}
+
+.stone-ring-btn {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  z-index: 4;
+  transition: box-shadow 160ms ease, background 160ms ease;
+}
+
+.stone-ring-btn::after {
+  content: '';
+  position: absolute;
+  inset: 7px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(250, 236, 194, 0.55);
+  box-shadow: 0 0 10px rgba(248, 224, 152, 0.32);
+  pointer-events: none;
+  animation: stone-ring-pulse 2.8s ease-in-out infinite;
+}
+
+.stone-ring-btn:hover,
+.stone-ring-btn.is-hovered {
+  background: radial-gradient(circle, rgba(252, 240, 198, 0.28) 0%, rgba(252, 240, 198, 0) 72%);
+  box-shadow: 0 0 0 2px rgba(250, 234, 184, 0.48), 0 0 18px rgba(246, 212, 128, 0.45);
+}
+
+.stone-ring-btn:hover::after,
+.stone-ring-btn.is-hovered::after {
+  border-color: rgba(255, 246, 214, 0.92);
+  box-shadow: 0 0 14px rgba(250, 220, 134, 0.65);
+}
+
+.stone-ring-btn:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+  background: radial-gradient(circle, rgba(252, 240, 198, 0.34) 0%, rgba(252, 240, 198, 0) 72%);
+}
+
+.east-garden-beacon {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: #5b431c;
+  font-size: 1.05rem;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 5;
+  transition: transform 160ms ease;
+}
+
+.east-garden-beacon::before {
+  content: '';
+  position: absolute;
+  inset: 9px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 245, 212, 0.92) 0%, rgba(246, 206, 114, 0.78) 65%, rgba(246, 206, 114, 0.12) 100%);
+  border: 1.5px solid rgba(199, 148, 63, 0.68);
+  box-shadow: 0 0 14px rgba(248, 206, 112, 0.65);
+  z-index: -1;
+  animation: stone-ring-pulse 3s ease-in-out infinite;
+}
+
+.east-garden-beacon.is-ready::before {
+  box-shadow: 0 0 20px rgba(248, 200, 92, 0.92);
+  border-color: var(--accent-gold);
+}
+
+.east-garden-beacon:hover {
+  transform: translate(-50%, -50%) scale(1.08);
+}
+
+.east-garden-beacon:hover::before {
+  box-shadow: 0 0 20px rgba(250, 212, 120, 0.95);
+  border-color: var(--accent-gold);
+}
+
+.east-garden-beacon:focus-visible {
+  outline: 2px solid var(--accent-gold);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stone-ring-btn::after {
+    animation: none;
+    opacity: 0.65;
+  }
+
+  .east-garden-beacon::before {
+    animation: none;
+    opacity: 0.72;
+  }
+}
+
 .garden-tooltip {
   position: absolute;
   transform: translate(-50%, -100%);
@@ -332,6 +455,59 @@ body,
 
 .hint-separator {
   opacity: 0.5;
+}
+
+/* First-visit onboarding hint overlay */
+.first-visit-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 3.1rem;
+  transform: translateX(-50%);
+  width: min(520px, calc(100% - 2rem));
+  padding: 0.72rem 0.95rem;
+  border-radius: 14px;
+  background: var(--surface-card);
+  border: 1px solid var(--border-soft);
+  box-shadow: var(--shadow-soft);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.85rem;
+  z-index: 9;
+}
+
+.first-visit-hint-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 0.16rem;
+}
+
+.first-visit-hint-title {
+  font-family: var(--font-serif-en), var(--font-serif-cn);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.first-visit-hint-body {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--ink-muted);
+}
+
+.first-visit-hint-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+}
+
+.first-visit-dismiss-btn {
+  padding: 0.34rem 0.78rem;
+  font-size: 0.76rem;
+  white-space: nowrap;
 }
 
 /* Memory Detail Drawer */
@@ -569,6 +745,54 @@ body,
   background: var(--accent-moss);
 }
 
+.detail-growth-row {
+  align-items: flex-start;
+}
+
+.detail-growth-summary {
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.28rem;
+}
+
+.growth-stage-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.growth-progress-track {
+  display: block;
+  width: 148px;
+  height: 5px;
+  border-radius: 999px;
+  background: rgba(72, 104, 74, 0.16);
+  overflow: hidden;
+}
+
+.growth-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent-moss);
+  transition: width 220ms ease;
+}
+
+.growth-subline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.3rem;
+  font-size: 0.72rem;
+  color: var(--ink-muted);
+}
+
+.watering-hint {
+  margin: 0.4rem 0 0;
+  font-size: 0.73rem;
+  color: var(--ink-muted);
+}
+
 .watering-section h3 {
   margin: 0 0 0.5rem;
   font-size: 0.82rem;
@@ -794,6 +1018,73 @@ body,
   width: min(440px, 100%);
 }
 
+.east-garden-modal-card {
+  width: min(460px, 100%);
+}
+
+.east-garden-title-group {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.east-garden-badge {
+  background: rgba(199, 148, 63, 0.16);
+  color: #8f6218;
+  border-radius: 999px;
+  padding: 0.16rem 0.56rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+}
+
+.east-garden-body {
+  margin: 0 0 1rem;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--ink-primary);
+}
+
+.east-garden-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 0.42rem;
+  padding: 0.75rem 0.9rem;
+  border-radius: 10px;
+  background: rgba(242, 236, 223, 0.72);
+  border: 1px solid var(--border-soft);
+  margin-bottom: 0.85rem;
+}
+
+.east-garden-progress-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.78rem;
+  color: var(--ink-muted);
+}
+
+.east-garden-progress-header strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.east-garden-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(72, 104, 74, 0.16);
+  overflow: hidden;
+}
+
+.east-garden-progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent-moss), var(--accent-gold));
+  transition: width 220ms ease;
+}
+
 .auth-subtitle {
   margin: 0 0 0.9rem;
   font-size: 0.84rem;
@@ -956,6 +1247,19 @@ body,
 
   .garden-date-chip {
     display: none;
+  }
+
+  .first-visit-hint {
+    bottom: 0.75rem;
+    width: calc(100% - 1.25rem);
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.55rem;
+    padding: 0.65rem 0.8rem;
+  }
+
+  .first-visit-hint-actions {
+    justify-content: flex-end;
   }
 
   .demo-footer {

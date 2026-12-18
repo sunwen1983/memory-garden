@@ -6,6 +6,7 @@ import {
   buildSkyWashPlan,
   buildWatercolorCloudWashPlan,
   buildWinterSnowDriftPlan,
+  findNearestEmptyAnchorForGroundClick,
   generatePaperSubstrateField,
   getGardenDecorationLayout,
   getSceneMetrics,
@@ -879,5 +880,129 @@ describe('buildWinterSnowDriftPlan', () => {
     expect(Math.max(...geomWidths) / Math.min(...geomWidths)).toBeGreaterThan(3.0);
     expect(Math.max(...geomHeights) / Math.min(...geomHeights)).toBeGreaterThan(2.0);
     expect(Math.max(...geomAspects) / Math.min(...geomAspects)).toBeGreaterThan(1.5);
+  });
+});
+
+describe('empty stone ring hit area and pulse', () => {
+  it('enforces >=44px hit diameter (radius >=22px) across all 16 anchors in desktop and portrait viewports', () => {
+    const viewports = [
+      { width: 1080, height: 640 },
+      { width: 375, height: 580 },
+    ];
+
+    for (const vp of viewports) {
+      const metrics = getSceneMetrics(vp.width, vp.height);
+      for (const anchor of GARDEN_ANCHORS) {
+        // Test reachability of every slot with all other anchors occupied
+        const othersOccupied = new Set(
+          GARDEN_ANCHORS.filter((a) => a.id !== anchor.id).map((a) => a.id),
+        );
+        const pt = metrics.projectPoint(anchor.x, anchor.y);
+
+        // 21px offset must hit (proving hit diameter >= 44px, radius >= 22px)
+        const hitAtEdge = hitTestEmptyAnchor(pt.x + 21, pt.y, vp.width, vp.height, othersOccupied);
+        expect(hitAtEdge?.id, `${anchor.id} at ${vp.width}x${vp.height} should hit at 21px offset`).toBe(
+          anchor.id,
+        );
+
+        // Occupied anchor must never hit
+        const allOccupied = new Set(GARDEN_ANCHORS.map((a) => a.id));
+        expect(hitTestEmptyAnchor(pt.x, pt.y, vp.width, vp.height, allOccupied)).toBeNull();
+      }
+    }
+  });
+
+  it('supports reducedMotion option in renderGardenScene without canvas issues', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const memories = createDemoSeedMemories(referenceDate);
+
+    for (const reducedMotion of [false, true]) {
+      const { ctx, issues } = createValidatingCanvasMock();
+      renderGardenScene(ctx, {
+        width: 1080,
+        height: 640,
+        season: 'spring',
+        dusk: false,
+        timeSec: 1.4,
+        referenceDate,
+        memories,
+        selectedMemoryId: null,
+        hoveredMemoryId: null,
+        hoveredAnchorId: 'bed-meadow',
+        recentPlantedIds: new Map(),
+        recentWateredIds: new Map(),
+        nowMs: 1400,
+        reducedMotion,
+      });
+      expect(issues).toEqual([]);
+    }
+  });
+});
+
+describe('findNearestEmptyAnchorForGroundClick', () => {
+  const width = 1080;
+  const height = 640;
+
+  it('ignores sky and pond water clicks, and respects zone rules on beds, lawn, and grove', () => {
+    const metrics = getSceneMetrics(width, height);
+
+    // Sky click -> null
+    expect(findNearestEmptyAnchorForGroundClick(540, 80, width, height, new Set())).toBeNull();
+
+    // Pond water center click -> null
+    expect(
+      findNearestEmptyAnchorForGroundClick(metrics.pond.cx, metrics.pond.cy, width, height, new Set()),
+    ).toBeNull();
+
+    // Clicking inside a planted flower bed (top of Bed 2 at 0.35, 0.53) must pick a non-grove anchor
+    // even when bed-meadow is occupied and grove-west (0.34, 0.47) is geometrically closer
+    const bedClick = metrics.projectPoint(0.35, 0.53);
+    const bedTarget = findNearestEmptyAnchorForGroundClick(
+      bedClick.x,
+      bedClick.y,
+      width,
+      height,
+      new Set(['bed-meadow']),
+    );
+    expect(bedTarget).not.toBeNull();
+    expect(bedTarget!.zone).not.toBe('grove');
+    expect(bedTarget!.id).toBe('bed-terrace');
+
+    // Clicking upper grove ridge picks nearest empty grove anchor
+    const groveClick = metrics.projectPoint(0.68, 0.48);
+    const groveTarget = findNearestEmptyAnchorForGroundClick(
+      groveClick.x,
+      groveClick.y,
+      width,
+      height,
+      new Set(['grove-west', 'grove-heart']),
+    );
+    expect(groveTarget?.id).toBe('grove-east');
+    expect(groveTarget?.zone).toBe('grove');
+
+    // When all 16 anchors are occupied -> returns null
+    const allOccupied = new Set(GARDEN_ANCHORS.map((a) => a.id));
+    const lawnClick = metrics.projectPoint(0.25, 0.65);
+    expect(findNearestEmptyAnchorForGroundClick(lawnClick.x, lawnClick.y, width, height, allOccupied)).toBeNull();
+  });
+
+  it('reaches every one of the 16 anchors via a nearby ground click in both desktop and portrait viewports', () => {
+    for (const vp of [
+      { width: 1080, height: 640 },
+      { width: 375, height: 580 },
+    ]) {
+      const metrics = getSceneMetrics(vp.width, vp.height);
+      for (const anchor of GARDEN_ANCHORS) {
+        const pt = metrics.projectPoint(anchor.x, anchor.y);
+        const found = findNearestEmptyAnchorForGroundClick(
+          pt.x + 2,
+          pt.y + 2,
+          vp.width,
+          vp.height,
+          new Set(),
+        );
+        expect(found?.id, `${anchor.id} at ${vp.width}x${vp.height} should be reachable`).toBe(anchor.id);
+      }
+    }
   });
 });

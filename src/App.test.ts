@@ -1,9 +1,19 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import { App, DEFAULT_LOCALE, loadGardenMemories, restoreSessionUser } from './App';
+import {
+  App,
+  DEFAULT_LOCALE,
+  loadGardenMemories,
+  plantMemoryAndDismissHint,
+  restoreSessionUser,
+} from './App';
+import {
+  FIRST_VISIT_HINT_STORAGE_KEY,
+  isFirstVisitHintDismissed,
+} from './components/FirstVisitHint';
 import type { AuthService } from './lib/auth';
-import { LocalMemoryStore, type MemoryStore } from './lib/storage';
+import { LocalMemoryStore, type MemoryStore, type StorageLike } from './lib/storage';
 
 const stubAuthService: AuthService = {
   getUser: vi.fn(async () => null),
@@ -113,5 +123,50 @@ describe('App auth UI wiring', () => {
     const fallback = await loadGardenMemories(brokenCloudStore, demoStore, true);
     expect(fallback.usedFallback).toBe(true);
     expect(fallback.memories.length).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe('App first-visit hint integration', () => {
+  function createMemoryStorage(initial?: Record<string, string>): StorageLike {
+    const map = new Map<string, string>(Object.entries(initial ?? {}));
+    return {
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => {
+        map.set(key, value);
+      },
+    };
+  }
+
+  it('shows the first-visit hint when not yet dismissed and hides it when dismissed in storage', () => {
+    const freshStorage = createMemoryStorage();
+    const freshHtml = renderToStaticMarkup(createElement(App, { hintStorage: freshStorage }));
+    expect(freshHtml).toContain('Plant anywhere in the garden');
+
+    const dismissedStorage = createMemoryStorage({ [FIRST_VISIT_HINT_STORAGE_KEY]: '1' });
+    const dismissedHtml = renderToStaticMarkup(
+      createElement(App, { hintStorage: dismissedStorage }),
+    );
+    expect(dismissedHtml).not.toContain('Plant anywhere in the garden');
+  });
+
+  it('dismisses and persists the first-visit hint after planting a memory', async () => {
+    const storage = createMemoryStorage();
+    const store = new LocalMemoryStore(null, []);
+
+    const planted = await plantMemoryAndDismissHint(
+      store,
+      {
+        kind: 'note',
+        titleEn: 'Morning Tea',
+        titleCn: '早茶',
+        bodyEn: 'Quiet sunrise on the porch.',
+        bodyCn: '门廊安静的日出。',
+        anchorId: 'path-gate',
+      },
+      storage,
+    );
+
+    expect(planted.titleEn).toBe('Morning Tea');
+    expect(isFirstVisitHintDismissed(storage)).toBe(true);
   });
 });

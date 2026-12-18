@@ -109,3 +109,81 @@ describe('MemoryDetailPanel bilingual demo moment in EN mode', () => {
     }
   });
 });
+
+describe('MemoryDetailPanel growth visibility', () => {
+  const referenceDate = new Date('2026-12-15T12:00:00Z');
+  const seeds = createDemoSeedMemories(referenceDate);
+
+  it('displays days grown, stage, days to next stage, and +14 days watering hint in EN, ZH, and bilingual modes', () => {
+    // demo-mem-dumplings is planted 14 days before referenceDate with 0 waterings:
+    // effectiveDays = 14, stage = 1 (Seedling / 幼苗), next = 2 (Blooming / 绽放), daysToNext = 16
+    const seedling = seeds.find((m) => m.id === 'demo-mem-dumplings')!;
+    expect(seedling).toBeDefined();
+
+    const enHtml = renderToStaticMarkup(
+      createElement(MemoryDetailPanel, {
+        memory: seedling,
+        referenceDate,
+        locale: 'en',
+        mediaStore: noopMediaStore,
+        onClose: () => {},
+        onWater: async () => {},
+      }),
+    );
+    expect(enHtml).toContain('Seedling (2/5)');
+    expect(enHtml).toContain('14 days grown');
+    expect(enHtml).toContain('16 days to Blooming');
+    expect(enHtml).toContain('+14 days');
+
+    const zhHtml = renderToStaticMarkup(
+      createElement(MemoryDetailPanel, {
+        memory: seedling,
+        referenceDate,
+        locale: 'zh',
+        mediaStore: noopMediaStore,
+        onClose: () => {},
+        onWater: async () => {},
+      }),
+    );
+    expect(zhHtml).toContain('幼苗 (2/5)');
+    expect(zhHtml).toContain('已生长 14 天');
+    expect(zhHtml).toContain('距绽放还差 16 天');
+    expect(zhHtml).toContain('+14 天');
+
+    const bilingualHtml = renderToStaticMarkup(
+      createElement(MemoryDetailPanel, {
+        memory: seedling,
+        referenceDate,
+        locale: 'bilingual',
+        mediaStore: noopMediaStore,
+        onClose: () => {},
+        onWater: async () => {},
+      }),
+    );
+    expect(bilingualHtml).toContain('已生长 14 天');
+    expect(bilingualHtml).toContain('14 days grown');
+    expect(bilingualHtml).toContain('距绽放还差 16 天');
+    expect(bilingualHtml).toContain('16 days to Blooming');
+    expect(bilingualHtml).toContain('+14 天');
+    expect(bilingualHtml).toContain('+14 days');
+  });
+
+  it('shows fully grown status for Evergreen memories without a next-stage countdown', () => {
+    const evergreen = seeds.find((m) => m.id === 'demo-mem-first-snow')!;
+    expect(evergreen).toBeDefined();
+
+    const enHtml = renderToStaticMarkup(
+      createElement(MemoryDetailPanel, {
+        memory: evergreen,
+        referenceDate,
+        locale: 'en',
+        mediaStore: noopMediaStore,
+        onClose: () => {},
+        onWater: async () => {},
+      }),
+    );
+    expect(enHtml).toContain('Evergreen (5/5)');
+    expect(enHtml).toContain('Fully grown');
+    expect(enHtml).toContain('+14 days');
+  });
+});

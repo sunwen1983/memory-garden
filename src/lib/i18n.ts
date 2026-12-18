@@ -50,6 +50,7 @@ export const UI_COPY = {
     zh: '照片静躺在相册里，而记忆应当在某处生长。',
   },
   plantMemory: { en: 'Plant a Memory', zh: '种下记忆' },
+  plantHere: { en: 'Plant here', zh: '种在这里' },
   today: { en: 'Today', zh: '今日' },
   dusk: { en: 'Dusk', zh: '暮色' },
   daylight: { en: 'Daylight', zh: '日光' },
@@ -64,6 +65,7 @@ export const UI_COPY = {
   },
   waterSubmit: { en: 'Water', zh: '浇水' },
   wateredToast: { en: 'Watered — growth nurtured', zh: '已浇水，记忆更茁壮' },
+  fullyGrown: { en: 'Fully grown', zh: '已完全成长' },
   demoVoiceBadge: {
     en: 'Demo voice transcript (synthetic — record your own when planting)',
     zh: '示例语音文字稿（虚构示例——种下新记忆时可真实录音）',
@@ -91,6 +93,15 @@ export const UI_COPY = {
     en: 'Tap any plant to revisit · Click an empty stone ring to plant there',
     zh: '点击植物重温记忆 · 点击空石环直接栽种',
   },
+  firstVisitHintTitle: {
+    en: 'Plant anywhere in the garden',
+    zh: '在花园里随处种下记忆',
+  },
+  firstVisitHintBody: {
+    en: 'Tap any stone ring or garden bed to plant a memory, or tap an existing plant to revisit it.',
+    zh: '点击空石环或任意草地花床即可种下记忆，点击已有植物重温故事。',
+  },
+  firstVisitHintDismiss: { en: 'Got it', zh: '知道了' },
   close: { en: 'Close', zh: '关闭' },
   plantSubmit: { en: 'Plant Sprout', zh: '种下新芽' },
   cancel: { en: 'Cancel', zh: '取消' },
@@ -138,4 +149,64 @@ export const UI_COPY = {
     en: 'Could not reach the cloud backend; showing the demo garden for now.',
     zh: '暂时无法连接云端花园，先为你展示示例花园。',
   },
+  eastGardenTitle: { en: 'East Garden', zh: '东园扩展' },
+  eastGardenComingSoon: { en: 'Coming Soon', zh: '即将开放' },
+  eastGardenBeaconLabel: {
+    en: 'East Garden — Expansion coming soon',
+    zh: '东园扩展 — 即将开放',
+  },
+  eastGardenTeaserBody: {
+    en: 'When all 16 spots in this garden are filled, the gate beyond the arbor unlocks the East Garden with new family plots — coming soon.',
+    zh: '当这座花园的 16 处位置全部种满后，花拱门外的小门将开启东园，带来全新家族花圃——即将开放。',
+  },
+  eastGardenFullBody: {
+    en: 'All 16 spots are full! The East Garden expansion unlocks beyond the arbor soon — stay tuned for new family plots.',
+    zh: '16 处位置已全部种满！花拱门外的东园扩展即将开放，敬请期待全新的家族花圃。',
+  },
+  eastGardenPlantedLabel: { en: 'Garden spots planted', zh: '当前花园已种位置' },
 } as const;
+
+export function formatDaysGrown(
+  effectiveDays: number,
+  wateringBonusDays: number,
+  locale: LocaleMode,
+): string {
+  return pickText(
+    {
+      en: `${effectiveDays} ${effectiveDays === 1 ? 'day' : 'days'} grown${
+        wateringBonusDays > 0 ? ` (+${wateringBonusDays}d watered)` : ''
+      }`,
+      zh: `已生长 ${effectiveDays} 天${
+        wateringBonusDays > 0 ? `（含浇水 +${wateringBonusDays} 天）` : ''
+      }`,
+    },
+    locale,
+  );
+}
+
+export function formatDaysToNextStage(
+  daysToNextStage: number,
+  nextStage: GrowthStage | null,
+  locale: LocaleMode,
+): string {
+  if (nextStage === null) {
+    return pickText(UI_COPY.fullyGrown, locale);
+  }
+  return pickText(
+    {
+      en: `${daysToNextStage} ${daysToNextStage === 1 ? 'day' : 'days'} to ${STAGE_LABELS[nextStage].en}`,
+      zh: `距${STAGE_LABELS[nextStage].zh}还差 ${daysToNextStage} 天`,
+    },
+    locale,
+  );
+}
+
+export function formatWateringBonusHint(daysPerWatering: number, locale: LocaleMode): string {
+  return pickText(
+    {
+      en: `Each watering adds +${daysPerWatering} days of growth`,
+      zh: `每次浇水可加速生长 +${daysPerWatering} 天`,
+    },
+    locale,
+  );
+}

@@ -1,5 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
+import { EastGardenModal } from './components/EastGardenModal';
+import {
+  FirstVisitHint,
+  dismissFirstVisitHint,
+  isFirstVisitHintDismissed,
+} from './components/FirstVisitHint';
 import { GardenCanvas } from './components/GardenCanvas';
 import { MemoryDetailPanel } from './components/MemoryDetailPanel';
 import { PlantMemoryModal } from './components/PlantMemoryModal';
@@ -10,7 +16,12 @@ import {
   type AuthUser,
 } from './lib/auth';
 import { backendConfigFromImportMeta, type BackendConfig } from './lib/backendConfig';
-import { defaultDemoSeason, formatBilingualDate, seasonFromDate } from './lib/garden';
+import {
+  GARDEN_ANCHORS,
+  defaultDemoSeason,
+  formatBilingualDate,
+  seasonFromDate,
+} from './lib/garden';
 import { UI_COPY, pickText } from './lib/i18n';
 import {
   AmplifyMemoryStore,
@@ -20,6 +31,7 @@ import {
   asAmplifyDataClient,
   createAmplifyBackendClient,
   type MemoryStore,
+  type StorageLike,
 } from './lib/storage';
 import type { LocaleMode, Memory, NewMemoryInput, PlantAnchor, Season } from './types';
 
@@ -29,6 +41,17 @@ export interface AppProps {
   backendConfig?: BackendConfig | null;
   initialUser?: AuthUser | null;
   authService?: AuthService | null;
+  hintStorage?: StorageLike | null;
+}
+
+export async function plantMemoryAndDismissHint(
+  store: MemoryStore,
+  input: NewMemoryInput,
+  hintStorage?: StorageLike | null,
+): Promise<Memory> {
+  const planted = await store.plant(input);
+  dismissFirstVisitHint(hintStorage);
+  return planted;
 }
 
 export async function restoreSessionUser(authService: AuthService): Promise<AuthUser | null> {
@@ -65,6 +88,7 @@ export function App({
   backendConfig: injectedBackendConfig,
   initialUser = null,
   authService: injectedAuthService,
+  hintStorage,
 }: AppProps) {
   const backendConfig = useMemo(
     () => (injectedBackendConfig === undefined ? backendConfigFromImportMeta() : injectedBackendConfig),
@@ -121,7 +145,11 @@ export function App({
 
   const [selectedMemoryId, setSelectedMemoryId] = useState<string | null>(null);
   const [plantModalOpen, setPlantModalOpen] = useState(false);
+  const [eastGardenOpen, setEastGardenOpen] = useState(false);
   const [preferredAnchor, setPreferredAnchor] = useState<PlantAnchor | null>(null);
+  const [showFirstVisitHint, setShowFirstVisitHint] = useState(
+    () => !isFirstVisitHintDismissed(hintStorage),
+  );
   const [recentPlantedIds, setRecentPlantedIds] = useState<Map<string, number>>(() => new Map());
   const [recentWateredIds, setRecentWateredIds] = useState<Map<string, number>>(() => new Map());
 
@@ -199,8 +227,14 @@ export function App({
     });
   };
 
+  const handleDismissFirstVisitHint = () => {
+    dismissFirstVisitHint(hintStorage);
+    setShowFirstVisitHint(false);
+  };
+
   const handlePlant = async (input: NewMemoryInput) => {
-    const planted = await activeMemoryStore.plant(input);
+    const planted = await plantMemoryAndDismissHint(activeMemoryStore, input, hintStorage);
+    setShowFirstVisitHint(false);
     setMemories((prev) => [...prev, planted]);
     recordTimestamp(setRecentPlantedIds, planted.id);
     setSelectedMemoryId(planted.id);
@@ -339,6 +373,7 @@ export function App({
             setPreferredAnchor(anchor);
             setPlantModalOpen(true);
           }}
+          onOpenEastGarden={() => setEastGardenOpen(true)}
         />
 
         <div className="scrubber-dock">
@@ -352,6 +387,18 @@ export function App({
             onToggleDusk={() => setDusk((prev) => !prev)}
           />
         </div>
+
+        <FirstVisitHint
+          open={
+            showFirstVisitHint &&
+            !selectedMemory &&
+            !plantModalOpen &&
+            !eastGardenOpen &&
+            !authModalOpen
+          }
+          locale={locale}
+          onDismiss={handleDismissFirstVisitHint}
+        />
 
         <div className="garden-date-chip">
           <span>{formatBilingualDate(today, locale)}</span>
@@ -397,6 +444,14 @@ export function App({
         captionService={captionService}
         onClose={() => setPlantModalOpen(false)}
         onPlant={handlePlant}
+      />
+
+      <EastGardenModal
+        open={eastGardenOpen}
+        plantedCount={occupiedAnchorIds.size}
+        totalSpots={GARDEN_ANCHORS.length}
+        locale={locale}
+        onClose={() => setEastGardenOpen(false)}
       />
 
       {authService && (

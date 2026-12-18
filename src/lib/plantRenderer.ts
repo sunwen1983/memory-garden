@@ -2,6 +2,7 @@ import type { GrowthStage, Memory, PlantAnchor, Season } from '../types';
 import {
   GARDEN_ANCHORS,
   POND_GEOMETRY,
+  anchorsForKind,
   createSeededRng,
   findAnchor,
   growthStage,
@@ -35,6 +36,26 @@ export interface SceneMetrics {
     rotation: number;
   };
   projectPoint: (nx: number, ny: number) => { x: number; y: number };
+}
+
+const EAST_LANTERN_PROP = { x: 0.885, y: 0.518, scale: 0.86 } as const;
+const HANGING_LANTERN_LAMP_OFFSET = { dx: -7, dy: -28 } as const;
+
+function getGardenPropScale(
+  prop: Pick<GardenPropSpec, 'y' | 'scale'>,
+  metrics: SceneMetrics,
+): number {
+  const depthFactor = 0.86 + Math.max(0, Math.min(1, (prop.y - 0.42) / 0.52)) * 0.28;
+  return prop.scale * metrics.scale * depthFactor;
+}
+
+export function getEastGardenBeaconPosition(metrics: SceneMetrics): { x: number; y: number } {
+  const base = metrics.projectPoint(EAST_LANTERN_PROP.x, EAST_LANTERN_PROP.y);
+  const s = getGardenPropScale(EAST_LANTERN_PROP, metrics);
+  return {
+    x: base.x + HANGING_LANTERN_LAMP_OFFSET.dx * s,
+    y: base.y + HANGING_LANTERN_LAMP_OFFSET.dy * s,
+  };
 }
 
 /**
@@ -117,6 +138,7 @@ export interface SceneRenderOptions {
   recentPlantedIds: ReadonlyMap<string, number>; // memoryId -> animation start timestamp (ms)
   recentWateredIds?: ReadonlyMap<string, number>; // memoryId -> watering animation start (ms)
   nowMs: number;
+  reducedMotion?: boolean;
 }
 
 export interface PlantHitBox {
@@ -868,7 +890,7 @@ function buildGardenDecorationLayout(): GardenDecorationLayout {
     { kind: 'rockCluster', x: 0.425, y: 0.482, scale: 0.74, variant: 0 },
     { kind: 'bush', x: 0.06, y: 0.485, scale: 0.86, variant: 2, bloomOffsets: makeBushBlooms(8203) },
     { kind: 'bush', x: 0.945, y: 0.515, scale: 0.88, variant: 0, bloomOffsets: makeBushBlooms(8204) },
-    { kind: 'lantern', x: 0.885, y: 0.518, scale: 0.86, variant: 1 },
+    { kind: 'lantern', ...EAST_LANTERN_PROP, variant: 1 },
     { kind: 'rockCluster', x: 0.065, y: 0.535, scale: 0.82, variant: 1 },
     { kind: 'bench', x: 0.715, y: 0.555, scale: 0.92, variant: 0 },
     { kind: 'bush', x: 0.655, y: 0.585, scale: 0.86, variant: 1, bloomOffsets: makeBushBlooms(8205) },
@@ -4966,26 +4988,57 @@ function drawDynamicPondDetails(
   ctx.restore();
 }
 
+export const MIN_EMPTY_ANCHOR_HIT_RADIUS = 22;
+
 function drawEmptyAnchor(
   ctx: CanvasRenderingContext2D,
   anchor: PlantAnchor,
   metrics: SceneMetrics,
   isHovered: boolean,
   dusk: boolean,
+  timeSec: number,
+  reducedMotion: boolean,
 ): void {
   const { x, y } = metrics.projectPoint(anchor.x, anchor.y);
-  const r = (isHovered ? 12.5 : 8.5) * anchor.depthScale * metrics.scale;
+  const pulse = reducedMotion
+    ? 0
+    : 0.5 + 0.5 * Math.sin(timeSec * 1.9 + anchor.x * 7 + anchor.y * 5);
+  const baseRadius = (isHovered ? 14 : 10.5) * anchor.depthScale * metrics.scale;
+  const r = baseRadius * (1 + (isHovered ? 0.04 : pulse * 0.09));
 
   ctx.save();
+  if (isHovered) {
+    drawGlowRing(
+      ctx,
+      x,
+      y,
+      Math.max(MIN_EMPTY_ANCHOR_HIT_RADIUS, r * 1.9),
+      dusk ? 'rgba(252, 232, 178, 0.48)' : 'rgba(250, 234, 188, 0.55)',
+      pulse,
+    );
+  } else {
+    const auraAlpha = dusk ? 0.14 + pulse * 0.12 : 0.1 + pulse * 0.1;
+    drawGlowRing(
+      ctx,
+      x,
+      y,
+      Math.max(16, r * 1.55),
+      `rgba(250, 238, 198, ${auraAlpha.toFixed(3)})`,
+      pulse,
+    );
+  }
+
   ctx.strokeStyle = isHovered
-    ? '#f6e8c8'
+    ? '#fbf0cf'
     : dusk
-      ? 'rgba(235, 224, 198, 0.36)'
-      : 'rgba(65, 76, 58, 0.28)';
-  ctx.fillStyle = isHovered ? 'rgba(248, 240, 218, 0.24)' : 'rgba(255, 250, 236, 0.08)';
-  ctx.lineWidth = isHovered ? 1.9 : 1.15;
-  ctx.setLineDash(isHovered ? [] : [3, 3]);
-  traceOrganicContour(ctx, x, y, r, r * 0.54, anchor.x * 900 + anchor.y * 500, 0.08, 12);
+      ? `rgba(242, 232, 206, ${(0.42 + pulse * 0.22).toFixed(3)})`
+      : `rgba(65, 76, 58, ${(0.34 + pulse * 0.2).toFixed(3)})`;
+  ctx.fillStyle = isHovered
+    ? 'rgba(252, 244, 220, 0.34)'
+    : `rgba(255, 250, 236, ${(0.12 + pulse * 0.08).toFixed(3)})`;
+  ctx.lineWidth = isHovered ? 2.1 : 1.3;
+  ctx.setLineDash(isHovered ? [] : [3.5, 3]);
+  traceOrganicContour(ctx, x, y, r, r * 0.56, anchor.x * 900 + anchor.y * 500, 0.08, 12);
   ctx.fill();
   ctx.stroke();
   ctx.restore();
@@ -6068,8 +6121,8 @@ function drawGardenLantern(
       drawTexturedSnowPillow(ctx, 0, -24.5 * s, 8.4 * s, 2.6 * s, palette.snowShadow, 7601, 0.92);
     }
   } else {
-    const lampX = -7 * s;
-    const lampY = -28 * s;
+    const lampX = HANGING_LANTERN_LAMP_OFFSET.dx * s;
+    const lampY = HANGING_LANTERN_LAMP_OFFSET.dy * s;
 
     drawLayeredWarmGlow(ctx, lampX, lampY, (dusk ? 42 : 26) * s, palette.lanternGlow, glowStrength * flicker);
 
@@ -6256,8 +6309,7 @@ function drawGardenProp(
 ): void {
   const { x, y } = metrics.projectPoint(prop.x, prop.y);
   // Vary prop scale subtly with depth (foreground larger, upper-ridge props more intimate)
-  const depthFactor = 0.86 + Math.max(0, Math.min(1, (prop.y - 0.42) / 0.52)) * 0.28;
-  const s = prop.scale * metrics.scale * depthFactor;
+  const s = getGardenPropScale(prop, metrics);
 
   switch (prop.kind) {
     case 'arbor':
@@ -6655,6 +6707,7 @@ export function renderGardenScene(
     recentPlantedIds,
     recentWateredIds,
     nowMs,
+    reducedMotion = false,
   } = options;
 
   const palette = getSeasonPalette(season, dusk);
@@ -6706,7 +6759,15 @@ export function renderGardenScene(
 
   for (const anchor of GARDEN_ANCHORS) {
     if (!occupiedAnchorIds.has(anchor.id)) {
-      drawEmptyAnchor(ctx, anchor, metrics, hoveredAnchorId === anchor.id, dusk);
+      drawEmptyAnchor(
+        ctx,
+        anchor,
+        metrics,
+        hoveredAnchorId === anchor.id,
+        dusk,
+        timeSec,
+        reducedMotion,
+      );
     }
   }
 
@@ -6864,16 +6925,120 @@ export function hitTestEmptyAnchor(
   occupiedAnchorIds: ReadonlySet<string>,
 ): PlantAnchor | null {
   const metrics = getSceneMetrics(width, height);
-  const radius = Math.max(16, 18 * metrics.scale);
+  const radius = Math.max(MIN_EMPTY_ANCHOR_HIT_RADIUS, 24 * metrics.scale);
+  const maxDistSq = radius * radius;
+  let bestAnchor: PlantAnchor | null = null;
+  let bestDistSq = maxDistSq;
+
   for (let i = GARDEN_ANCHORS.length - 1; i >= 0; i -= 1) {
     const anchor = GARDEN_ANCHORS[i];
     if (occupiedAnchorIds.has(anchor.id)) continue;
     const { x: ax, y: ay } = metrics.projectPoint(anchor.x, anchor.y);
     const dx = x - ax;
     const dy = y - ay;
-    if (dx * dx + dy * dy <= radius * radius) {
-      return anchor;
+    const distSq = dx * dx + dy * dy;
+    if (distSq <= bestDistSq) {
+      bestDistSq = distSq;
+      bestAnchor = anchor;
     }
   }
-  return null;
+  return bestAnchor;
+}
+
+function unprojectGroundPoint(
+  x: number,
+  y: number,
+  metrics: SceneMetrics,
+): { nx: number; ny: number } {
+  if (!metrics.isPortrait) {
+    return {
+      nx: x / metrics.width,
+      ny: y / metrics.height,
+    };
+  }
+  const nyRatio = y / metrics.height;
+  return {
+    nx: (x / metrics.width - 0.04) / 0.92,
+    ny:
+      nyRatio <= 0.34
+        ? (nyRatio / 0.34) * 0.4
+        : 0.4 + ((nyRatio - 0.34) / 0.62) * 0.6,
+  };
+}
+
+function isPointInRotatedEllipse(
+  px: number,
+  py: number,
+  cx: number,
+  cy: number,
+  rx: number,
+  ry: number,
+  rotation: number,
+): boolean {
+  const dx = px - cx;
+  const dy = py - cy;
+  const cos = Math.cos(-rotation);
+  const sin = Math.sin(-rotation);
+  const lx = dx * cos - dy * sin;
+  const ly = dx * sin + dy * cos;
+  return (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry) <= 1;
+}
+
+function isPointInsideProjectedPond(x: number, y: number, metrics: SceneMetrics): boolean {
+  return isPointInRotatedEllipse(
+    x,
+    y,
+    metrics.pond.cx,
+    metrics.pond.cy,
+    metrics.pond.rx,
+    metrics.pond.ry,
+    metrics.pond.rotation,
+  );
+}
+
+function isPointInsideAnyBed(nx: number, ny: number, layout: GardenDecorationLayout): boolean {
+  return layout.beds.some((bed) =>
+    isPointInRotatedEllipse(nx, ny, bed.cx, bed.cy, bed.rx, bed.ry, bed.rot),
+  );
+}
+
+/**
+ * Resolves a click on any plantable green/bed ground area (below the horizon, outside
+ * pond water) to the nearest unoccupied anchor while strictly respecting zone rules:
+ * flower beds and lower/midground lawn target everyday non-grove anchors; the upper
+ * grove ridge targets milestone grove anchors.
+ */
+export function findNearestEmptyAnchorForGroundClick(
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  occupiedAnchorIds: ReadonlySet<string>,
+): PlantAnchor | null {
+  const metrics = getSceneMetrics(width, height);
+  if (y < metrics.horizonY * 0.99) return null;
+  if (isPointInsideProjectedPond(x, y, metrics)) return null;
+
+  const { nx, ny } = unprojectGroundPoint(x, y, metrics);
+  const layout = getGardenDecorationLayout();
+  const inBed = isPointInsideAnyBed(nx, ny, layout);
+  const inGroveRidge = !inBed && ny <= 0.525 && nx >= 0.24 && nx <= 0.78;
+  const eligible = anchorsForKind(inGroveRidge ? 'milestone' : 'photo');
+
+  let bestAnchor: PlantAnchor | null = null;
+  let bestDistSq = Infinity;
+
+  for (const anchor of eligible) {
+    if (occupiedAnchorIds.has(anchor.id)) continue;
+    const pt = metrics.projectPoint(anchor.x, anchor.y);
+    const dx = x - pt.x;
+    const dy = y - pt.y;
+    const distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      bestAnchor = anchor;
+    }
+  }
+
+  return bestAnchor;
 }

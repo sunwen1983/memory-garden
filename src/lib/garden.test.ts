@@ -6,6 +6,7 @@ import {
   createSeededRng,
   defaultDemoSeason,
   formatBilingualDate,
+  growthProgress,
   growthStage,
   isAnniversaryBloom,
   isInsidePond,
@@ -61,6 +62,91 @@ describe('growthStage', () => {
     expect(growthStage(now, 3, now)).toBe(2);
     // Future planted date clamps to stage 0 when unwatered
     expect(growthStage(new Date('2027-01-01T00:00:00Z'), 0, now)).toBe(0);
+  });
+});
+
+describe('growthProgress', () => {
+  const now = new Date('2026-12-15T12:00:00Z');
+
+  it('reports days grown, current stage, days to next stage, and +14d watering bonus across all 5 stages', () => {
+    // Stage 0 (Sprout): 3 days old, 0 waterings -> 4 days until Seedling (7)
+    expect(growthProgress('2026-12-12T12:00:00Z', 0, now)).toEqual({
+      ageDays: 3,
+      wateringBonusDays: 0,
+      effectiveDays: 3,
+      stage: 0,
+      nextStage: 1,
+      daysToNextStage: 4,
+      stageProgress: 3 / 7,
+      daysPerWatering: 14,
+    });
+
+    // Stage 1 (Seedling): 14 days old + 1 watering (+14d) = 28 effective days -> 2 days until Blooming (30)
+    expect(growthProgress('2026-12-01T12:00:00Z', 1, now)).toEqual({
+      ageDays: 14,
+      wateringBonusDays: 14,
+      effectiveDays: 28,
+      stage: 1,
+      nextStage: 2,
+      daysToNextStage: 2,
+      stageProgress: (28 - 7) / (30 - 7),
+      daysPerWatering: 14,
+    });
+
+    // Stage 2 (Blooming): 55 days old, 0 waterings -> 65 days until Mature (120)
+    expect(growthProgress('2026-10-21T12:00:00Z', 0, now)).toEqual({
+      ageDays: 55,
+      wateringBonusDays: 0,
+      effectiveDays: 55,
+      stage: 2,
+      nextStage: 3,
+      daysToNextStage: 65,
+      stageProgress: (55 - 30) / (120 - 30),
+      daysPerWatering: 14,
+    });
+
+    // Stage 3 (Mature): 200 days old, 0 waterings -> 165 days until Evergreen (365)
+    expect(growthProgress('2026-05-29T12:00:00Z', 0, now)).toEqual({
+      ageDays: 200,
+      wateringBonusDays: 0,
+      effectiveDays: 200,
+      stage: 3,
+      nextStage: 4,
+      daysToNextStage: 165,
+      stageProgress: (200 - 120) / (365 - 120),
+      daysPerWatering: 14,
+    });
+
+    // Stage 4 (Evergreen): 400 days old, 2 waterings -> capped, no next stage
+    expect(growthProgress('2025-11-10T12:00:00Z', 2, now)).toEqual({
+      ageDays: 400,
+      wateringBonusDays: 28,
+      effectiveDays: 428,
+      stage: 4,
+      nextStage: null,
+      daysToNextStage: 0,
+      stageProgress: 1,
+      daysPerWatering: 14,
+    });
+
+    // Fractional day right before threshold never reports 0 days remaining
+    const almostSeedling = new Date(now.getTime() - 6.8 * 24 * 60 * 60 * 1000);
+    const almostResult = growthProgress(almostSeedling, 0, now);
+    expect(almostResult.stage).toBe(0);
+    expect(almostResult.ageDays).toBe(6);
+    expect(almostResult.daysToNextStage).toBe(1);
+
+    // Future planted date clamps safely to 0 days grown and 7 days to Seedling
+    expect(growthProgress('2027-01-01T12:00:00Z', 0, now)).toEqual({
+      ageDays: 0,
+      wateringBonusDays: 0,
+      effectiveDays: 0,
+      stage: 0,
+      nextStage: 1,
+      daysToNextStage: 7,
+      stageProgress: 0,
+      daysPerWatering: 14,
+    });
   });
 });
 

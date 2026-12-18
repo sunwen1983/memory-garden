@@ -1,13 +1,68 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { findAnchor, growthStage, isAnniversaryBloom } from '../lib/garden';
+import { GARDEN_ANCHORS, findAnchor, growthStage, isAnniversaryBloom } from '../lib/garden';
 import { STAGE_LABELS, UI_COPY, pickText } from '../lib/i18n';
 import {
+  findNearestEmptyAnchorForGroundClick,
+  getEastGardenBeaconPosition,
+  getSceneMetrics,
   hitTestEmptyAnchor,
   hitTestPlant,
   renderGardenScene,
   type PlantHitBox,
 } from '../lib/plantRenderer';
 import type { LocaleMode, Memory, PlantAnchor, Season } from '../types';
+
+export type GardenCanvasClickTarget =
+  | { kind: 'memory'; memoryId: string }
+  | { kind: 'anchor'; anchor: PlantAnchor };
+
+export function resolveGardenCanvasClick(input: {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  hitBoxes: readonly PlantHitBox[];
+  occupiedAnchorIds: ReadonlySet<string>;
+}): GardenCanvasClickTarget | null {
+  const { x, y, width, height, hitBoxes, occupiedAnchorIds } = input;
+  const hitMemoryId = hitTestPlant(x, y, hitBoxes);
+  if (hitMemoryId) {
+    return { kind: 'memory', memoryId: hitMemoryId };
+  }
+  const directAnchor = hitTestEmptyAnchor(x, y, width, height, occupiedAnchorIds);
+  if (directAnchor) {
+    return { kind: 'anchor', anchor: directAnchor };
+  }
+  const nearestGroundAnchor = findNearestEmptyAnchorForGroundClick(
+    x,
+    y,
+    width,
+    height,
+    occupiedAnchorIds,
+  );
+  if (nearestGroundAnchor) {
+    return { kind: 'anchor', anchor: nearestGroundAnchor };
+  }
+  return null;
+}
+
+export function resolveStoneRingActivation(input: {
+  anchor: PlantAnchor;
+  pointerCoords: { x: number; y: number } | null;
+  hitBoxes: readonly PlantHitBox[];
+}): GardenCanvasClickTarget {
+  if (input.pointerCoords) {
+    const hitMemoryId = hitTestPlant(
+      input.pointerCoords.x,
+      input.pointerCoords.y,
+      input.hitBoxes,
+    );
+    if (hitMemoryId) {
+      return { kind: 'memory', memoryId: hitMemoryId };
+    }
+  }
+  return { kind: 'anchor', anchor: input.anchor };
+}
 
 interface GardenCanvasProps {
   memories: readonly Memory[];
@@ -20,6 +75,7 @@ interface GardenCanvasProps {
   recentWateredIds: ReadonlyMap<string, number>;
   onSelectMemory: (memoryId: string) => void;
   onSelectEmptyAnchor: (anchor: PlantAnchor) => void;
+  onOpenEastGarden?: () => void;
 }
 
 interface TooltipState {
@@ -41,20 +97,49 @@ export function GardenCanvas({
   recentWateredIds,
   onSelectMemory,
   onSelectEmptyAnchor,
+  onOpenEastGarden,
 }: GardenCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hitBoxesRef = useRef<PlantHitBox[]>([]);
   const sizeRef = useRef({ width: 1080, height: 620 });
 
+  const [stageSize, setStageSize] = useState({ width: 1080, height: 620 });
+  const [reducedMotion, setReducedMotion] = useState(false);
   const [hoveredMemoryId, setHoveredMemoryId] = useState<string | null>(null);
   const [hoveredAnchorId, setHoveredAnchorId] = useState<string | null>(null);
+  const [hoveredGround, setHoveredGround] = useState(false);
   const [tooltip, setTooltip] = useState<TooltipState | null>(null);
 
   const occupiedAnchorIds = useMemo(
     () => new Set(memories.map((m) => m.anchorId)),
     [memories],
   );
+
+  const emptyAnchors = useMemo(
+    () => GARDEN_ANCHORS.filter((anchor) => !occupiedAnchorIds.has(anchor.id)),
+    [occupiedAnchorIds],
+  );
+
+  const sceneMetrics = useMemo(
+    () => getSceneMetrics(stageSize.width, stageSize.height),
+    [stageSize.width, stageSize.height],
+  );
+
+  const eastBeaconPos = useMemo(() => getEastGardenBeaconPosition(sceneMetrics), [sceneMetrics]);
+  const isGardenFull = emptyAnchors.length === 0;
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setReducedMotion(media.matches);
+    sync();
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', sync);
+      return () => media.removeEventListener('change', sync);
+    }
+    return undefined;
+  }, []);
 
   // Keep latest render props in a ref so the RAF loop never restarts on hover/state churn
   const stateRef = useRef({
@@ -67,6 +152,7 @@ export function GardenCanvas({
     hoveredAnchorId,
     recentPlantedIds,
     recentWateredIds,
+    reducedMotion,
   });
   stateRef.current = {
     memories,
@@ -78,6 +164,7 @@ export function GardenCanvas({
     hoveredAnchorId,
     recentPlantedIds,
     recentWateredIds,
+    reducedMotion,
   };
 
   useEffect(() => {
@@ -97,6 +184,9 @@ export function GardenCanvas({
       canvas.style.width = `${width}px`;
       canvas.style.height = `${height}px`;
       sizeRef.current = { width, height };
+      setStageSize((prev) =>
+        prev.width === width && prev.height === height ? prev : { width, height },
+      );
     };
 
     resize();
@@ -128,6 +218,7 @@ export function GardenCanvas({
           recentPlantedIds: s.recentPlantedIds,
           recentWateredIds: s.recentWateredIds,
           nowMs,
+          reducedMotion: s.reducedMotion,
         });
         ctx.restore();
       }
@@ -157,6 +248,7 @@ export function GardenCanvas({
       const memory = memories.find((m) => m.id === hitMemoryId);
       setHoveredMemoryId(hitMemoryId);
       setHoveredAnchorId(null);
+      setHoveredGround(false);
       if (memory) {
         const stage = growthStage(memory.plantedAt, memory.waterings.length, referenceDate);
         const anniversary = isAnniversaryBloom(memory, referenceDate);
@@ -180,47 +272,152 @@ export function GardenCanvas({
     setHoveredMemoryId(null);
     if (emptyAnchor) {
       setHoveredAnchorId(emptyAnchor.id);
+      setHoveredGround(false);
       setTooltip({
         x,
         y,
         title: pickText({ en: emptyAnchor.labelEn, zh: emptyAnchor.labelCn }, locale),
-        subtitle: pickText(UI_COPY.plantMemory, locale),
+        subtitle: pickText(UI_COPY.plantHere, locale),
       });
       return;
     }
 
+    const groundTarget = findNearestEmptyAnchorForGroundClick(
+      x,
+      y,
+      width,
+      height,
+      occupiedAnchorIds,
+    );
     setHoveredAnchorId(null);
+    setHoveredGround(Boolean(groundTarget));
     setTooltip(null);
   };
 
   const handleClick = (event: React.MouseEvent<HTMLCanvasElement>) => {
     const { x, y } = getPointerCoords(event);
-    const hitMemoryId = hitTestPlant(x, y, hitBoxesRef.current);
-    if (hitMemoryId) {
-      onSelectMemory(hitMemoryId);
-      return;
-    }
     const { width, height } = sizeRef.current;
-    const emptyAnchor = hitTestEmptyAnchor(x, y, width, height, occupiedAnchorIds);
-    if (emptyAnchor) {
-      onSelectEmptyAnchor(emptyAnchor);
+    const target = resolveGardenCanvasClick({
+      x,
+      y,
+      width,
+      height,
+      hitBoxes: hitBoxesRef.current,
+      occupiedAnchorIds,
+    });
+    if (!target) return;
+    if (target.kind === 'memory') {
+      onSelectMemory(target.memoryId);
+    } else {
+      onSelectEmptyAnchor(target.anchor);
     }
+  };
+
+  const handleStoneRingClick = (
+    event: React.MouseEvent<HTMLButtonElement>,
+    anchor: PlantAnchor,
+  ) => {
+    const pointerCoords =
+      event.detail > 0 && canvasRef.current
+        ? (() => {
+            const rect = canvasRef.current.getBoundingClientRect();
+            return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+          })()
+        : null;
+    const target = resolveStoneRingActivation({
+      anchor,
+      pointerCoords,
+      hitBoxes: hitBoxesRef.current,
+    });
+    if (target.kind === 'memory') {
+      onSelectMemory(target.memoryId);
+    } else {
+      onSelectEmptyAnchor(target.anchor);
+    }
+  };
+
+  const showEastBeaconTooltip = () => {
+    setHoveredMemoryId(null);
+    setHoveredAnchorId(null);
+    setTooltip({
+      x: eastBeaconPos.x,
+      y: eastBeaconPos.y,
+      title: pickText(UI_COPY.eastGardenTitle, locale),
+      subtitle: pickText(UI_COPY.eastGardenComingSoon, locale),
+    });
   };
 
   return (
     <div className="garden-stage" ref={containerRef}>
       <canvas
         ref={canvasRef}
-        className={`garden-canvas ${hoveredMemoryId || hoveredAnchorId ? 'is-interactive' : ''}`}
+        className={`garden-canvas ${hoveredMemoryId || hoveredAnchorId || hoveredGround ? 'is-interactive' : ''}`}
         aria-label={pickText(UI_COPY.appTitle, locale)}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => {
           setHoveredMemoryId(null);
           setHoveredAnchorId(null);
+          setHoveredGround(false);
           setTooltip(null);
         }}
         onClick={handleClick}
       />
+
+      {emptyAnchors.map((anchor) => {
+        const pt = sceneMetrics.projectPoint(anchor.x, anchor.y);
+        const anchorLabel = pickText({ en: anchor.labelEn, zh: anchor.labelCn }, locale);
+        const plantHereLabel = pickText(UI_COPY.plantHere, locale);
+        const showAnchorTooltip = () => {
+          setHoveredMemoryId(null);
+          setHoveredAnchorId(anchor.id);
+          setTooltip({
+            x: pt.x,
+            y: pt.y,
+            title: anchorLabel,
+            subtitle: plantHereLabel,
+          });
+        };
+        const clearAnchorTooltip = () => {
+          setHoveredAnchorId((prev) => (prev === anchor.id ? null : prev));
+          setTooltip(null);
+        };
+
+        return (
+          <button
+            key={anchor.id}
+            type="button"
+            className={`stone-ring-btn ${hoveredAnchorId === anchor.id ? 'is-hovered' : ''}`}
+            data-anchor-id={anchor.id}
+            aria-label={`${anchorLabel} — ${plantHereLabel}`}
+            style={{
+              left: `${(pt.x / stageSize.width) * 100}%`,
+              top: `${(pt.y / stageSize.height) * 100}%`,
+            }}
+            onMouseEnter={showAnchorTooltip}
+            onMouseLeave={clearAnchorTooltip}
+            onFocus={showAnchorTooltip}
+            onBlur={clearAnchorTooltip}
+            onClick={(event) => handleStoneRingClick(event, anchor)}
+          />
+        );
+      })}
+
+      <button
+        type="button"
+        className={`east-garden-beacon ${isGardenFull ? 'is-ready' : ''}`}
+        aria-label={pickText(UI_COPY.eastGardenBeaconLabel, locale)}
+        style={{
+          left: `${(eastBeaconPos.x / stageSize.width) * 100}%`,
+          top: `${(eastBeaconPos.y / stageSize.height) * 100}%`,
+        }}
+        onMouseEnter={showEastBeaconTooltip}
+        onMouseLeave={() => setTooltip(null)}
+        onFocus={showEastBeaconTooltip}
+        onBlur={() => setTooltip(null)}
+        onClick={() => onOpenEastGarden?.()}
+      >
+        +
+      </button>
 
       {tooltip && (
         <div
