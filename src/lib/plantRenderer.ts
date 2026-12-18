@@ -14,7 +14,10 @@ import {
   computePlantSpriteLayout,
   isPlantSpriteReady,
   resolvePlantSprite,
+  resolveSeasonalPlantSpriteTreatment,
   type PlantSpriteImages,
+  type PlantSpriteLayout,
+  type SeasonalPlantSpriteTreatment,
 } from './plantSprites';
 import {
   computeCoverDrawRect,
@@ -149,6 +152,7 @@ interface PlantDrawContext {
   isSelected: boolean;
   reducedMotion: boolean;
   plantSprites?: PlantSpriteImages;
+  seasonalTreatment: SeasonalPlantSpriteTreatment;
 }
 
 export interface SceneRenderOptions {
@@ -164,6 +168,10 @@ export interface SceneRenderOptions {
   selectedMemoryId: string | null;
   hoveredMemoryId: string | null;
   hoveredAnchorId: string | null;
+  /** True when the pointer or keyboard focus is targeting any clickable plantable ground area. */
+  hoveredPlantableGround?: boolean;
+  /** Optional canvas coordinates of the hovered/focused plantable spot for a gentle local glow pool. */
+  hoveredGroundPoint?: { x: number; y: number } | null;
   recentPlantedIds: ReadonlyMap<string, number>; // memoryId -> animation start timestamp (ms)
   recentWateredIds?: ReadonlyMap<string, number>; // memoryId -> watering animation start (ms)
   nowMs: number;
@@ -5470,6 +5478,123 @@ function drawDynamicPondDetails(
 
 export const MIN_EMPTY_ANCHOR_HIT_RADIUS = 22;
 
+const PLANTABLE_HORIZON_FACTOR = 0.99;
+const GROVE_RIDGE_BOUNDS = { minX: 0.24, maxX: 0.78, maxY: 0.525 } as const;
+const PLANTABLE_HIGHLIGHT_PERIOD_SEC = 2.8;
+
+function traceRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+): void {
+  ctx.moveTo(x, y);
+  ctx.lineTo(x + width, y);
+  ctx.lineTo(x + width, y + height);
+  ctx.lineTo(x, y + height);
+  ctx.closePath();
+}
+
+function drawPlantableGreenHighlight(
+  ctx: CanvasRenderingContext2D,
+  metrics: SceneMetrics,
+  section: GardenSection,
+  occupiedAnchorIds: ReadonlySet<string>,
+  dusk: boolean,
+  timeSec: number,
+  reducedMotion: boolean,
+  hoveredGroundPoint?: { x: number; y: number } | null,
+): void {
+  const hasEmptyGrove = anchorsForKind('milestone', section).some(
+    (anchor) => !occupiedAnchorIds.has(anchor.id),
+  );
+  const hasEmptyEveryday = anchorsForKind('photo', section).some(
+    (anchor) => !occupiedAnchorIds.has(anchor.id),
+  );
+  if (!hasEmptyGrove && !hasEmptyEveryday) return;
+
+  const { width: w, height: h, pond } = metrics;
+  const topY = metrics.horizonY * PLANTABLE_HORIZON_FACTOR;
+  const breath = reducedMotion
+    ? 0.5
+    : 0.5 + 0.5 * Math.sin((timeSec * Math.PI * 2) / PLANTABLE_HIGHLIGHT_PERIOD_SEC);
+
+  const groveNxMin = section === 'east' ? 1 - GROVE_RIDGE_BOUNDS.maxX : GROVE_RIDGE_BOUNDS.minX;
+  const groveNxMax = section === 'east' ? 1 - GROVE_RIDGE_BOUNDS.minX : GROVE_RIDGE_BOUNDS.maxX;
+  const groveLeft = metrics.projectPoint(groveNxMin, GROVE_RIDGE_BOUNDS.maxY).x;
+  const groveRight = metrics.projectPoint(groveNxMax, GROVE_RIDGE_BOUNDS.maxY).x;
+  const groveBottom = metrics.projectPoint(0.5, GROVE_RIDGE_BOUNDS.maxY).y;
+  const groveWidth = groveRight - groveLeft;
+  const groveHeight = Math.max(0, groveBottom - topY);
+
+  ctx.save();
+  ctx.beginPath();
+  if (hasEmptyGrove && !hasEmptyEveryday) {
+    traceRectPath(ctx, groveLeft, topY, groveWidth, groveHeight);
+  } else {
+    traceRectPath(ctx, 0, topY, w, h - topY);
+    if (!hasEmptyGrove && hasEmptyEveryday) {
+      traceRectPath(ctx, groveLeft, topY, groveWidth, groveHeight);
+    }
+    ctx.ellipse(pond.cx, pond.cy, pond.rx, pond.ry, pond.rotation, 0, Math.PI * 2, true);
+  }
+  ctx.clip('evenodd');
+
+  // 1. Whole-area breathing sunlit-green luminous wash
+  const baseAlpha = (dusk ? 0.11 : 0.085) + breath * (dusk ? 0.095 : 0.085);
+  const tintRgb = dusk ? '242, 224, 162' : '226, 246, 186';
+  const washGrad = ctx.createLinearGradient(0, topY, 0, h);
+  washGrad.addColorStop(0, `rgba(${tintRgb}, 0)`);
+  washGrad.addColorStop(0.06, `rgba(${tintRgb}, ${baseAlpha.toFixed(3)})`);
+  washGrad.addColorStop(0.62, `rgba(${tintRgb}, ${(baseAlpha * 0.92).toFixed(3)})`);
+  washGrad.addColorStop(1, `rgba(${tintRgb}, ${(baseAlpha * 0.72).toFixed(3)})`);
+  ctx.fillStyle = washGrad;
+  ctx.fillRect(0, topY, w, h - topY);
+
+  // 2. Soft breathing pointer spotlight inside the clipped clickable green area
+  if (hoveredGroundPoint) {
+    const spotR = Math.max(58, 102 * metrics.scale) * (0.94 + breath * 0.12);
+    const spotAlpha = (dusk ? 0.16 : 0.14) + breath * 0.08;
+    const spotGrad = ctx.createRadialGradient(
+      hoveredGroundPoint.x,
+      hoveredGroundPoint.y,
+      spotR * 0.08,
+      hoveredGroundPoint.x,
+      hoveredGroundPoint.y,
+      spotR,
+    );
+    spotGrad.addColorStop(0, `rgba(${tintRgb}, ${spotAlpha.toFixed(3)})`);
+    spotGrad.addColorStop(0.55, `rgba(${tintRgb}, ${(spotAlpha * 0.42).toFixed(3)})`);
+    spotGrad.addColorStop(1, `rgba(${tintRgb}, 0)`);
+    ctx.fillStyle = spotGrad;
+    ctx.beginPath();
+    ctx.arc(hoveredGroundPoint.x, hoveredGroundPoint.y, spotR, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // 3. Soft breathing perimeter luminescence along clickable horizon & pond shoreline
+  const rimAlpha = (dusk ? 0.24 : 0.2) + breath * 0.18;
+  ctx.strokeStyle = `rgba(${tintRgb}, ${rimAlpha.toFixed(3)})`;
+  ctx.lineWidth = Math.max(1.5, 2.2 * metrics.scale);
+  ctx.beginPath();
+  if (hasEmptyGrove && !hasEmptyEveryday) {
+    traceRectPath(ctx, groveLeft, topY + 1, groveWidth, Math.max(0, groveHeight - 2));
+  } else {
+    ctx.moveTo(0, topY + 1);
+    ctx.lineTo(w, topY + 1);
+  }
+  ctx.stroke();
+
+  if (hasEmptyEveryday) {
+    ctx.beginPath();
+    ctx.ellipse(pond.cx, pond.cy, pond.rx + 1.5, pond.ry + 1.5, pond.rotation, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
 function drawEmptyAnchor(
   ctx: CanvasRenderingContext2D,
   anchor: PlantAnchor,
@@ -5617,163 +5742,89 @@ function drawGlowRing(
   ctx.restore();
 }
 
-const BREATHING_HALO_PERIOD_SEC = 3.2;
+const BREATHING_GLOW_PERIOD_SEC = 3.2;
 
-function drawPlantBreathingHalo(
-  plant: PlantDrawContext,
-  centerX: number,
-  centerY: number,
-  haloRx: number,
-  haloRy: number,
-  groundRx: number,
-  groundRy: number,
-): void {
-  const { ctx, x, y, scale, style, timeSec, isHovered, isSelected, reducedMotion, seed } = plant;
+function buildPlantContourGlowFilter(plant: PlantDrawContext): string {
+  const {
+    style,
+    timeSec,
+    scale,
+    stage,
+    isHovered,
+    isSelected,
+    reducedMotion,
+    seed,
+    anniversary,
+    inPlantedSeason,
+  } = plant;
   const { halo } = style;
-  const safeHaloRx = Math.max(15 * scale, haloRx);
-  const safeHaloRy = Math.max(15 * scale, haloRy);
-  const safeGroundRx = Math.max(12 * scale, groundRx);
-  const safeGroundRy = Math.max(4.5 * scale, groundRy);
   const phase = (seed % 97) * 0.13;
   const breath = reducedMotion
     ? 0
-    : Math.sin((timeSec * Math.PI * 2) / BREATHING_HALO_PERIOD_SEC + phase);
-  const blurScale = Math.max(0.75, Math.min(1.3, scale));
+    : Math.sin((timeSec * Math.PI * 2) / BREATHING_GLOW_PERIOD_SEC + phase);
+  const sizeScale = Math.max(0.45, Math.min(1.45, scale * 0.52));
+  const specialBoost = anniversary ? 1 : inPlantedSeason || stage === 4 ? 0.35 : 0;
 
-  const baseGroundAlpha = isSelected
-    ? Math.min(0.72, halo.groundLightHoverAlpha + 0.08)
+  // Tight warm-gold contour highlight + soft breathing outer bloom following the sprite alpha shape
+  const innerBlurBase = isSelected ? 6.5 : isHovered ? 5.0 : 3.0 + specialBoost * 0.8;
+  const outerBlurBase = isSelected ? 21.0 : isHovered ? 15.5 : 9.5 + specialBoost * 2.5;
+  const innerBlur = Math.max(1.2, innerBlurBase * sizeScale * (1 + breath * 0.16));
+  const outerBlur = Math.max(3.5, outerBlurBase * sizeScale * (1 + breath * 0.2));
+
+  const innerAlphaBase = isSelected
+    ? Math.min(1, halo.hoverAlpha + 0.38)
     : isHovered
-      ? halo.groundLightHoverAlpha
-      : halo.groundLightRestAlpha;
-  const groundAlpha = Math.max(
-    0.16,
-    Math.min(0.78, baseGroundAlpha + breath * (isHovered || isSelected ? 0.055 : 0.045)),
+      ? Math.min(0.96, halo.hoverAlpha + 0.3)
+      : Math.min(0.84, halo.restAlpha + 0.36 + specialBoost * 0.1);
+  const outerAlphaBase = isSelected
+    ? Math.min(0.96, halo.hoverAlpha + 0.32)
+    : isHovered
+      ? Math.min(0.88, halo.hoverAlpha + 0.18)
+      : Math.min(0.68, halo.restAlpha + 0.2 + specialBoost * 0.12);
+
+  const innerAlpha = Math.max(
+    0.34,
+    Math.min(1, innerAlphaBase + breath * (isHovered || isSelected ? 0.06 : 0.14)),
   );
-  const baseGlowAlpha = isSelected
-    ? halo.hoverAlpha + 0.1
-    : isHovered
-      ? halo.hoverAlpha
-      : halo.restAlpha;
-  const haloGlowAlpha = Math.max(
-    0.16,
-    Math.min(0.82, baseGlowAlpha + breath * (isHovered || isSelected ? 0.085 : 0.075)),
-  );
-  const baseRingAlpha = isSelected
-    ? halo.hoverAlpha * 1.2
-    : isHovered
-      ? halo.hoverAlpha * 1.05
-      : halo.restAlpha * 0.92;
-  const haloRingAlpha = Math.max(
-    0.14,
-    Math.min(0.88, baseRingAlpha + breath * (isHovered || isSelected ? 0.085 : 0.075)),
+  const outerAlpha = Math.max(
+    0.22,
+    Math.min(0.96, outerAlphaBase + breath * (isHovered || isSelected ? 0.08 : 0.12)),
   );
 
-  // 1. Soft elliptically-scaled sunlit ground light spot fading smoothly to alpha 0 on all sides
-  ctx.save();
-  const groundExpand = (isSelected ? 1.68 : isHovered ? 1.54 : 1.32) * (1 + breath * 0.05);
-  const groundOuterRx = safeGroundRx * groundExpand;
-  const groundOuterRy = safeGroundRy * groundExpand;
-  ctx.save();
-  ctx.translate(x, y + 1.5);
-  ctx.scale(1, groundOuterRy / groundOuterRx);
-  const groundGrad = ctx.createRadialGradient(
-    0,
-    0,
-    Math.max(1, groundOuterRx * 0.1),
-    0,
-    0,
-    groundOuterRx,
-  );
-  groundGrad.addColorStop(0, hexToRgba(halo.groundLightColor, groundAlpha));
-  groundGrad.addColorStop(0.55, hexToRgba(halo.glowColor, groundAlpha * 0.5));
-  groundGrad.addColorStop(1, hexToRgba(halo.groundLightColor, 0));
-  ctx.fillStyle = groundGrad;
-  ctx.beginPath();
-  ctx.arc(0, 0, groundOuterRx, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.restore();
+  const innerColor = hexToRgba(halo.glowColor, innerAlpha);
+  const outerColor = hexToRgba(halo.glowColor, outerAlpha);
 
   if (isHovered || isSelected) {
-    ctx.strokeStyle = hexToRgba(halo.ringColor, isSelected ? 0.78 : 0.56);
-    ctx.shadowColor = hexToRgba(halo.glowColor, 0.62);
-    ctx.shadowBlur = (isSelected ? 9 : 6) * blurScale;
-    ctx.lineWidth = (isSelected ? 1.7 : 1.25) * blurScale;
-    traceOrganicContour(ctx, x, y + 1.5, safeGroundRx * 1.08, safeGroundRy * 1.08, seed, 0.06, 12);
-    ctx.stroke();
+    const bloomBlur = Math.max(8, (isSelected ? 30 : 23) * sizeScale * (1 + breath * 0.15));
+    const bloomAlpha = Math.min(0.88, (isSelected ? halo.hoverAlpha + 0.12 : halo.hoverAlpha - 0.04) + breath * 0.06);
+    const bloomColor = hexToRgba(halo.groundLightColor, bloomAlpha);
+    return `drop-shadow(0px 0px ${innerBlur.toFixed(2)}px ${innerColor}) drop-shadow(0px 0px ${outerBlur.toFixed(2)}px ${outerColor}) drop-shadow(0px 0px ${bloomBlur.toFixed(2)}px ${bloomColor})`;
   }
-  ctx.restore();
 
-  // 2. Warm golden breathing aura glow framing the plant silhouette (matching far-light "+" glow)
-  ctx.save();
-  const maxHaloAxis = Math.max(safeHaloRx, safeHaloRy);
-  const glowR = maxHaloAxis * (isSelected ? 1.5 : isHovered ? 1.38 : 1.22) * (1 + breath * 0.08);
-  const glowGrad = ctx.createRadialGradient(
-    centerX,
-    centerY,
-    Math.max(1.5, glowR * 0.14),
-    centerX,
-    centerY,
-    glowR,
-  );
-  glowGrad.addColorStop(0, hexToRgba(halo.groundLightColor, Math.min(0.86, haloGlowAlpha * 1.06)));
-  glowGrad.addColorStop(0.48, hexToRgba(halo.glowColor, haloGlowAlpha * 0.68));
-  glowGrad.addColorStop(1, hexToRgba(halo.glowColor, 0));
-  ctx.fillStyle = glowGrad;
-  ctx.beginPath();
-  ctx.arc(centerX, centerY, glowR, 0, Math.PI * 2);
-  ctx.fill();
-
-  // 3. Feathered warm golden breathing ring comfortably outside the sprite silhouette
-  const ringExpand = (isSelected ? 1.2 : isHovered ? 1.13 : 1.06) * (1 + breath * 0.05);
-  const ringRx = safeHaloRx * ringExpand;
-  const ringRy = safeHaloRy * ringExpand;
-  ctx.strokeStyle = hexToRgba(halo.ringColor, haloRingAlpha);
-  ctx.shadowColor = hexToRgba(halo.glowColor, Math.min(0.8, haloRingAlpha * 0.95));
-  ctx.shadowBlur = (isSelected ? 12 : isHovered ? 9 : 6) * blurScale;
-  ctx.lineWidth = Math.max(1.0, (isSelected ? 2.1 : isHovered ? 1.7 : 1.15) * blurScale);
-  traceOrganicContour(ctx, centerX, centerY, ringRx, ringRy, seed + 71, 0.05, 16);
-  ctx.stroke();
-  ctx.restore();
+  return `drop-shadow(0px 0px ${innerBlur.toFixed(2)}px ${innerColor}) drop-shadow(0px 0px ${outerBlur.toFixed(2)}px ${outerColor})`;
 }
 
-function drawAuraIfSpecial(
+function drawAnniversarySparkles(
   plant: PlantDrawContext,
   centerX: number,
   centerY: number,
   radius: number,
 ): void {
-  if (!plant.anniversary && plant.stage !== 4 && !plant.inPlantedSeason) return;
-  const pulse = plant.reducedMotion ? 0 : Math.sin(plant.sway * 1.5);
-  const color = plant.anniversary
-    ? 'rgba(250, 214, 118, 0.56)'
-    : plant.inPlantedSeason
-      ? 'rgba(248, 224, 158, 0.26)'
-      : 'rgba(182, 224, 186, 0.28)';
-  drawGlowRing(plant.ctx, centerX, centerY, radius, color, pulse);
-
-  // Extra anniversary shimmer ring + gentle golden sparkles so the anniversary bloom stands out
-  if (plant.anniversary) {
-    const { ctx, scale } = plant;
-    ctx.save();
-    ctx.strokeStyle = `rgba(255, 232, 156, ${(0.45 + pulse * 0.2).toFixed(2)})`;
-    ctx.lineWidth = Math.max(1.2, 1.3 * scale);
+  if (!plant.anniversary) return;
+  const { ctx, scale } = plant;
+  ctx.save();
+  for (let i = 0; i < 4; i += 1) {
+    const a = (i / 4) * Math.PI * 2 + (plant.reducedMotion ? 0 : plant.sway * 0.45);
+    const dist = radius * (0.48 + (i % 2) * 0.18);
+    const sx = centerX + Math.cos(a) * dist;
+    const sy = centerY + Math.sin(a) * dist * 0.72;
+    const sr = (1.5 + (i % 2) * 0.8) * Math.min(1.5, scale * 0.65);
+    ctx.fillStyle = 'rgba(255, 244, 194, 0.88)';
     ctx.beginPath();
-    ctx.arc(centerX, centerY, radius * (0.68 + pulse * 0.04), 0, Math.PI * 2);
-    ctx.stroke();
-
-    for (let i = 0; i < 4; i += 1) {
-      const a = (i / 4) * Math.PI * 2 + (plant.reducedMotion ? 0 : plant.sway * 0.45);
-      const dist = radius * (0.52 + (i % 2) * 0.22);
-      const sx = centerX + Math.cos(a) * dist;
-      const sy = centerY + Math.sin(a) * dist * 0.72;
-      const sr = (1.6 + (i % 2) * 0.9) * scale;
-      ctx.fillStyle = 'rgba(255, 244, 194, 0.92)';
-      ctx.beginPath();
-      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.restore();
+    ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+    ctx.fill();
   }
+  ctx.restore();
 }
 
 function drawWateringFeedback(
@@ -5808,8 +5859,174 @@ function drawWateringFeedback(
   ctx.restore();
 }
 
+let plantOverlayScratchCanvas: HTMLCanvasElement | null = null;
+
+function getPlantOverlayScratchCanvas(
+  width: number,
+  height: number,
+): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
+  if (typeof document === 'undefined') return null;
+  if (!plantOverlayScratchCanvas) {
+    plantOverlayScratchCanvas = document.createElement('canvas');
+  }
+  const w = Math.max(2, Math.ceil(width));
+  const h = Math.max(2, Math.ceil(height));
+  if (plantOverlayScratchCanvas.width !== w) plantOverlayScratchCanvas.width = w;
+  if (plantOverlayScratchCanvas.height !== h) plantOverlayScratchCanvas.height = h;
+  const scratchCtx = plantOverlayScratchCanvas.getContext('2d');
+  if (!scratchCtx) return null;
+  scratchCtx.clearRect(0, 0, w, h);
+  return { canvas: plantOverlayScratchCanvas, ctx: scratchCtx };
+}
+
+function drawPolarCanopyDabs(
+  ctx: CanvasRenderingContext2D,
+  rng: () => number,
+  count: number,
+  canopyCy: number,
+  canopyRx: number,
+  canopyRy: number,
+  baseDotR: number,
+  yOffset: number,
+  alphaScale: number,
+  primaryRgb: string,
+  altRgb: string,
+  altEvery: number,
+): void {
+  ctx.save();
+  for (let i = 0; i < count; i += 1) {
+    const angle = rng() * Math.PI * 2;
+    const dist = 0.14 + rng() * 0.72;
+    const px = Math.cos(angle) * canopyRx * dist * 0.88;
+    const py = canopyCy + Math.sin(angle) * canopyRy * dist * 0.85 + yOffset;
+    const pr = baseDotR * (0.75 + rng() * 0.75);
+    const a = alphaScale * (0.42 + rng() * 0.3);
+    const rgb = i % altEvery === 0 ? altRgb : primaryRgb;
+    ctx.fillStyle = `rgba(${rgb}, ${a.toFixed(3)})`;
+    ctx.beginPath();
+    ctx.ellipse(px, py, pr * 1.18, pr * 0.76, rng() * Math.PI, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function drawPlantSeasonalOverlay(
+  ctx: CanvasRenderingContext2D,
+  plant: PlantDrawContext,
+  layout: PlantSpriteLayout,
+): void {
+  const { seed, stage, kind, seasonalTreatment: treatment } = plant;
+  const { dw, dh } = layout;
+  const { overlay } = treatment;
+  const canopyCy = kind === 'voice' || stage === 0 ? -dh * 0.52 : -dh * 0.58;
+  const canopyRx = Math.max(6, dw * 0.34);
+  const canopyRy = Math.max(6, dh * 0.32);
+
+  // 1. Soft feathered seasonal tint wash inside the sprite canopy (fades smoothly to alpha 0)
+  if (overlay.tintAlpha > 0.01) {
+    const [r, g, b] = overlay.tintRgb;
+    const washR = Math.max(6, Math.min(dw, dh) * 0.38);
+    ctx.save();
+    ctx.translate(0, canopyCy);
+    ctx.scale(canopyRx / washR, canopyRy / washR);
+    const washGrad = ctx.createRadialGradient(0, 0, washR * 0.08, 0, 0, washR);
+    washGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, ${overlay.tintAlpha.toFixed(3)})`);
+    washGrad.addColorStop(0.55, `rgba(${r}, ${g}, ${b}, ${(overlay.tintAlpha * 0.44).toFixed(3)})`);
+    washGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0)`);
+    ctx.fillStyle = washGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, washR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const baseSeed = seed * 31 + stage * 17;
+  const detailCount = stage === 0 ? 3 : kind === 'voice' ? 4 + stage : 5 + stage * 2;
+  const baseDotR = Math.max(1.6, Math.min(dw, dh) * 0.045);
+
+  // 2. Spring blossom petal dabs (independent RNG stream so crossfades never jump)
+  if (overlay.blossomAlpha > 0.02) {
+    drawPolarCanopyDabs(
+      ctx,
+      createSeededRng(baseSeed + 101),
+      detailCount,
+      canopyCy,
+      canopyRx,
+      canopyRy,
+      baseDotR,
+      -dh * 0.04,
+      overlay.blossomAlpha,
+      '246, 184, 202',
+      '255, 240, 244',
+      3,
+    );
+  }
+
+  // 3. Summer sunlit emerald foliage glints
+  if (overlay.sunlitAlpha > 0.02) {
+    const rng = createSeededRng(baseSeed + 211);
+    ctx.save();
+    for (let i = 0; i < Math.max(3, Math.floor(detailCount * 0.75)); i += 1) {
+      const px = (rng() - 0.5) * canopyRx * 1.35;
+      const py = canopyCy - canopyRy * (0.05 + rng() * 0.65);
+      const pr = baseDotR * (0.85 + rng() * 0.65);
+      const a = overlay.sunlitAlpha * (0.28 + rng() * 0.24);
+      ctx.fillStyle = `rgba(148, 202, 102, ${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(px, py, pr * 1.25, pr * 0.75, -0.35 + rng() * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  // 4. Autumn amber/rust leaf glaze accents
+  if (overlay.amberAlpha > 0.02) {
+    drawPolarCanopyDabs(
+      ctx,
+      createSeededRng(baseSeed + 307),
+      detailCount,
+      canopyCy,
+      canopyRx,
+      canopyRy,
+      baseDotR,
+      0,
+      overlay.amberAlpha,
+      '226, 146, 48',
+      '210, 96, 38',
+      2,
+    );
+  }
+
+  // 5. Winter snow-dusted caps & frost speckles along upper canopy
+  if (overlay.snowAlpha > 0.02) {
+    const rng = createSeededRng(baseSeed + 409);
+    ctx.save();
+    const capCount = Math.max(3, Math.min(7, Math.ceil(detailCount * 0.65)));
+    for (let i = 0; i < capCount; i += 1) {
+      const t = capCount === 1 ? 0.5 : i / (capCount - 1);
+      const spreadX = (t - 0.5) * canopyRx * 1.28 + (rng() - 0.5) * canopyRx * 0.22;
+      const arcLift = Math.cos((t - 0.5) * Math.PI) * canopyRy * 0.42;
+      const py = canopyCy - canopyRy * 0.28 - arcLift + (rng() - 0.5) * canopyRy * 0.24;
+      const rx = Math.max(2.4, dw * (0.075 + rng() * 0.055));
+      const ry = Math.max(1.4, rx * (0.38 + rng() * 0.16));
+      const a = overlay.snowAlpha * (0.58 + rng() * 0.26);
+
+      ctx.fillStyle = `rgba(176, 194, 220, ${(a * 0.45).toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(spreadX, py + ry * 0.45, rx * 0.92, ry * 0.75, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = `rgba(246, 250, 255, ${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.ellipse(spreadX, py, rx, ry, (rng() - 0.5) * 0.25, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+}
+
 function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
-  const { ctx, x, y, scale, kind, stage, style, sway, reducedMotion, plantSprites } = plant;
+  const { ctx, x, y, scale, kind, stage, style, sway, reducedMotion, plantSprites, seasonalTreatment } = plant;
   const resolved = resolvePlantSprite(kind, stage);
   const sprite = plantSprites?.[resolved.key];
   const layout = computePlantSpriteLayout({
@@ -5821,34 +6038,50 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
     sprite,
   });
 
-  drawPlantBreathingHalo(
-    plant,
-    layout.centerX,
-    layout.centerY,
-    layout.haloRx,
-    layout.haloRy,
-    layout.shadowRx * 1.15,
-    layout.shadowRy * 1.15,
-  );
   drawGroundShadow(ctx, x, y, layout.shadowRx, layout.shadowRy, style.groundShadowTint);
-  drawAuraIfSpecial(
-    plant,
-    layout.centerX,
-    layout.centerY,
-    Math.max(layout.haloRx, layout.haloRy) * 1.25,
-  );
+
+  const contourGlowFilter = buildPlantContourGlowFilter(plant);
+  const combinedSpriteFilter = `${seasonalTreatment.cssFilter} ${contourGlowFilter}`;
 
   if (isPlantSpriteReady(sprite) && typeof ctx.drawImage === 'function') {
-    ctx.save();
-    ctx.translate(x, y);
-    if (!reducedMotion) {
-      ctx.rotate(sway * 0.016);
+    const scratch = getPlantOverlayScratchCanvas(layout.dw, layout.dh);
+    if (scratch) {
+      // Composite seasonal CSS filter + sprite-alpha-masked (source-atop) seasonal overlay offscreen
+      const { canvas: scratchCanvas, ctx: sCtx } = scratch;
+      sCtx.save();
+      sCtx.filter = seasonalTreatment.cssFilter;
+      sCtx.drawImage(sprite as CanvasImageSource, 0, 0, layout.dw, layout.dh);
+      sCtx.filter = 'none';
+      sCtx.globalCompositeOperation = 'source-atop';
+      sCtx.translate(layout.dw * 0.5, layout.dh);
+      drawPlantSeasonalOverlay(sCtx, plant, layout);
+      sCtx.restore();
+
+      ctx.save();
+      ctx.translate(x, y);
+      if (!reducedMotion) {
+        ctx.rotate(sway * 0.016);
+      }
+      ctx.filter = contourGlowFilter;
+      ctx.drawImage(scratchCanvas, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
+      ctx.filter = 'none';
+      ctx.restore();
+    } else {
+      ctx.save();
+      ctx.translate(x, y);
+      if (!reducedMotion) {
+        ctx.rotate(sway * 0.016);
+      }
+      ctx.filter = combinedSpriteFilter;
+      ctx.drawImage(sprite as CanvasImageSource, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
+      ctx.filter = 'none';
+      drawPlantSeasonalOverlay(ctx, plant, layout);
+      ctx.restore();
     }
-    ctx.drawImage(sprite as CanvasImageSource, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
-    ctx.restore();
   } else {
     // Subtle translucent foliage wash placeholder while the sprite image finishes preloading
     ctx.save();
+    ctx.filter = contourGlowFilter;
     ctx.fillStyle = style.foliageMid;
     ctx.globalAlpha = style.washAlpha * 0.7;
     ctx.shadowColor = hexToRgba(style.foliageMid, 0.25);
@@ -5864,8 +6097,16 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
       10,
     );
     ctx.fill();
+    ctx.filter = 'none';
     ctx.restore();
   }
+
+  drawAnniversarySparkles(
+    plant,
+    layout.centerX,
+    layout.centerY,
+    Math.max(layout.dw, layout.dh) * 0.52,
+  );
 
   return {
     radius: layout.radius,
@@ -7040,6 +7281,8 @@ export function renderGardenScene(
     selectedMemoryId,
     hoveredMemoryId,
     hoveredAnchorId,
+    hoveredPlantableGround = false,
+    hoveredGroundPoint = null,
     recentPlantedIds,
     recentWateredIds,
     nowMs,
@@ -7143,6 +7386,19 @@ export function renderGardenScene(
   const sectionAnchors = anchorsForSection(section);
   const occupiedAnchorIds = new Set(memories.map((m) => m.anchorId));
 
+  if (hoveredPlantableGround) {
+    drawPlantableGreenHighlight(
+      ctx,
+      metrics,
+      section,
+      occupiedAnchorIds,
+      dusk,
+      timeSec,
+      reducedMotion,
+      hoveredGroundPoint,
+    );
+  }
+
   for (const anchor of sectionAnchors) {
     if (!occupiedAnchorIds.has(anchor.id)) {
       drawEmptyAnchor(
@@ -7177,6 +7433,12 @@ export function renderGardenScene(
   depthItems.sort((a, b) => a.y - b.y);
 
   const heroMultiplier = metrics.isPortrait ? 1.55 : PLANT_RENDER_SCALE;
+  const seasonalSpriteTreatment = resolveSeasonalPlantSpriteTreatment(
+    season,
+    seasonTransition,
+    nowMs,
+    reducedMotion,
+  );
 
   for (const item of depthItems) {
     if (item.kind === 'prop') {
@@ -7222,6 +7484,7 @@ export function renderGardenScene(
       isSelected,
       reducedMotion,
       plantSprites,
+      seasonalTreatment: seasonalSpriteTreatment,
     };
 
     const drawResult = drawPlantSprite(drawContext);
@@ -7418,14 +7681,18 @@ export function findNearestEmptyAnchorForGroundClick(
   section: GardenSection = 'west',
 ): PlantAnchor | null {
   const metrics = getSceneMetrics(width, height, section);
-  if (y < metrics.horizonY * 0.99) return null;
+  if (y < metrics.horizonY * PLANTABLE_HORIZON_FACTOR) return null;
   if (isPointInsideProjectedPond(x, y, metrics)) return null;
 
   const { nx, ny } = unprojectGroundPoint(x, y, metrics);
   const layoutNx = section === 'east' ? 1 - nx : nx;
   const layout = getGardenDecorationLayout();
   const inBed = isPointInsideAnyBed(layoutNx, ny, layout);
-  const inGroveRidge = !inBed && ny <= 0.525 && layoutNx >= 0.24 && layoutNx <= 0.78;
+  const inGroveRidge =
+    !inBed &&
+    ny <= GROVE_RIDGE_BOUNDS.maxY &&
+    layoutNx >= GROVE_RIDGE_BOUNDS.minX &&
+    layoutNx <= GROVE_RIDGE_BOUNDS.maxX;
   const eligible = anchorsForKind(inGroveRidge ? 'milestone' : 'photo', section);
 
   let bestAnchor: PlantAnchor | null = null;

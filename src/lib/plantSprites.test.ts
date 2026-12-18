@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { GrowthStage, MemoryKind } from '../types';
+import type { GrowthStage, MemoryKind, Season } from '../types';
 import {
   PLANT_SPRITE_URLS,
   computePlantSpriteLayout,
   isPlantSpriteReady,
   preloadPlantSprites,
   resolvePlantSprite,
+  resolveSeasonalPlantSpriteTreatment,
   type PlantSpriteKey,
 } from './plantSprites';
 
@@ -94,6 +95,44 @@ describe('plantSprites mapping & reachability', () => {
     expect(Array.from(reachableUrls).sort()).toEqual(expectedPlantAssets);
     expect(catalogUrls).toEqual(expectedPlantAssets);
   });
+
+  it('uses unclipped full-sprite fallback aspect ratios for all 13 sprites', () => {
+    const expectedDims: ReadonlyArray<{
+      kind: MemoryKind;
+      stage: GrowthStage;
+      key: PlantSpriteKey;
+      width: number;
+      height: number;
+    }> = [
+      { kind: 'photo', stage: 0, key: 'sprout', width: 343, height: 291 },
+      { kind: 'photo', stage: 1, key: 'shrub-young', width: 307, height: 266 },
+      { kind: 'photo', stage: 2, key: 'shrub-mature', width: 470, height: 426 },
+      { kind: 'photo', stage: 3, key: 'shrub-flourishing', width: 512, height: 440 },
+      { kind: 'voice', stage: 1, key: 'grass-young', width: 171, height: 187 },
+      { kind: 'voice', stage: 2, key: 'grass-mature', width: 238, height: 395 },
+      { kind: 'voice', stage: 3, key: 'grass-flourishing', width: 324, height: 512 },
+      { kind: 'milestone', stage: 1, key: 'tree-young', width: 213, height: 295 },
+      { kind: 'milestone', stage: 2, key: 'tree-mature', width: 349, height: 368 },
+      { kind: 'milestone', stage: 3, key: 'tree-flourishing', width: 512, height: 496 },
+      { kind: 'note', stage: 1, key: 'herb-young', width: 163, height: 197 },
+      { kind: 'note', stage: 2, key: 'herb-mature', width: 337, height: 324 },
+      { kind: 'note', stage: 3, key: 'herb-flourishing', width: 445, height: 483 },
+    ];
+
+    for (const { kind, stage, key, width, height } of expectedDims) {
+      const layout = computePlantSpriteLayout({
+        kind,
+        stage,
+        anchorX: 400,
+        anchorY: 400,
+        scale: 1,
+      });
+      expect(layout.dw / layout.dh, `${key} fallback aspect should match ${width}x${height}`).toBeCloseTo(
+        width / height,
+        3,
+      );
+    }
+  });
 });
 
 describe('computePlantSpriteLayout', () => {
@@ -175,11 +214,11 @@ describe('computePlantSpriteLayout', () => {
     }
   });
 
-  it('keeps flourishing milestone trees below the grove skyline and orders category heights cleanly', () => {
+  it('scales up trees and all user plants while keeping evergreen milestone trees below the grove skyline', () => {
     const heightAtUnitScale = (kind: MemoryKind, stage: GrowthStage): number =>
       computePlantSpriteLayout({ kind, stage, anchorX: 400, anchorY: 400, scale: 1 }).dh;
 
-    // Grove-heart milestone tree on a 1600x920 landscape stays well below the upper sky band
+    // Grove-heart evergreen milestone tree on a 1600x920 landscape stays below the grove skyline (~15% height)
     const groveAnchorY = 0.46 * 920;
     const groveScale = 0.74 * Math.min(1600 / 1080, 920 / 640) * 1.95;
     const evergreenTree = computePlantSpriteLayout({
@@ -189,19 +228,22 @@ describe('computePlantSpriteLayout', () => {
       anchorY: groveAnchorY,
       scale: groveScale,
     });
-    expect(evergreenTree.dy).toBeGreaterThan(920 * 0.24);
+    expect(evergreenTree.dh).toBeGreaterThanOrEqual(215);
+    expect(evergreenTree.dy).toBeGreaterThan(920 * 0.18);
 
-    // Spec-target heights at unit scale across milestone growth stages and flourishing categories
-    expect(heightAtUnitScale('milestone', 0)).toBeCloseTo(24, 5);
-    expect(heightAtUnitScale('milestone', 1)).toBeCloseTo(44, 5);
-    expect(heightAtUnitScale('milestone', 2)).toBeCloseTo(60, 5);
-    expect(heightAtUnitScale('milestone', 3)).toBeCloseTo(72, 5);
-    expect(heightAtUnitScale('milestone', 4)).toBeCloseTo(84.96, 5);
+    // Enlarged spec-target heights at unit scale across milestone growth stages and flourishing categories
+    expect(heightAtUnitScale('milestone', 0)).toBeCloseTo(30, 5);
+    expect(heightAtUnitScale('milestone', 1)).toBeCloseTo(56, 5);
+    expect(heightAtUnitScale('milestone', 2)).toBeCloseTo(76, 5);
+    expect(heightAtUnitScale('milestone', 3)).toBeCloseTo(94, 5);
+    expect(heightAtUnitScale('milestone', 4)).toBeCloseTo(110.92, 5);
 
-    expect(heightAtUnitScale('photo', 3)).toBeCloseTo(45, 5);
-    expect(heightAtUnitScale('voice', 3)).toBeCloseTo(46, 5);
-    expect(heightAtUnitScale('note', 3)).toBeCloseTo(37, 5);
+    expect(heightAtUnitScale('photo', 0)).toBeCloseTo(28, 5);
+    expect(heightAtUnitScale('photo', 3)).toBeCloseTo(62, 5);
+    expect(heightAtUnitScale('voice', 3)).toBeCloseTo(64, 5);
+    expect(heightAtUnitScale('note', 3)).toBeCloseTo(54, 5);
     expect(heightAtUnitScale('milestone', 3)).toBeGreaterThan(heightAtUnitScale('voice', 3));
+    expect(heightAtUnitScale('voice', 3)).toBeGreaterThan(heightAtUnitScale('photo', 3));
     expect(heightAtUnitScale('photo', 3)).toBeGreaterThan(heightAtUnitScale('note', 3));
   });
 });
@@ -275,5 +317,91 @@ describe('isPlantSpriteReady & preloadPlantSprites', () => {
     } finally {
       (globalThis as { Image?: unknown }).Image = prevImage;
     }
+  });
+});
+
+describe('resolveSeasonalPlantSpriteTreatment', () => {
+  const ALL_SEASONS: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
+
+  it('produces distinct seasonal CSS filters and overlays across all 4 seasons and smoothly interpolates transitions', () => {
+    const spring = resolveSeasonalPlantSpriteTreatment('spring');
+    const summer = resolveSeasonalPlantSpriteTreatment('summer');
+    const autumn = resolveSeasonalPlantSpriteTreatment('autumn');
+    const winter = resolveSeasonalPlantSpriteTreatment('winter');
+
+    // Every season has a distinct, valid CSS filter string
+    const filters = new Set(ALL_SEASONS.map((s) => resolveSeasonalPlantSpriteTreatment(s).cssFilter));
+    expect(filters.size).toBe(4);
+    for (const treatment of [spring, summer, autumn, winter]) {
+      expect(treatment.cssFilter).toMatch(/sepia\(/);
+      expect(treatment.cssFilter).toMatch(/hue-rotate\(/);
+      expect(treatment.cssFilter).toMatch(/saturate\(/);
+      expect(treatment.cssFilter).toMatch(/brightness\(/);
+      expect(treatment.cssFilter).toMatch(/contrast\(/);
+    }
+
+    // Spring: blossom pink tint overlay + blossom accent active
+    expect(spring.overlay.tintRgb[0]).toBeGreaterThan(225);
+    expect(spring.overlay.tintRgb[2]).toBeGreaterThan(spring.overlay.tintRgb[1]);
+    expect(spring.overlay.blossomAlpha).toBeGreaterThan(0.5);
+    expect(spring.overlay.amberAlpha).toBe(0);
+    expect(spring.overlay.snowAlpha).toBe(0);
+
+    // Summer: vibrant lush green (no sepia wash, elevated saturation, green tint overlay)
+    expect(summer.filter.sepia).toBe(0);
+    expect(summer.filter.saturate).toBeGreaterThan(1.15);
+    expect(summer.overlay.tintRgb[1]).toBeGreaterThan(summer.overlay.tintRgb[0] + 40);
+    expect(summer.overlay.tintRgb[1]).toBeGreaterThan(summer.overlay.tintRgb[2] + 40);
+    expect(summer.overlay.sunlitAlpha).toBeGreaterThan(0.35);
+    expect(summer.overlay.blossomAlpha).toBe(0);
+    expect(summer.overlay.snowAlpha).toBe(0);
+
+    // Autumn: strong amber/rust shift (high sepia + negative hue-rotate + warm rust tint)
+    expect(autumn.filter.sepia).toBeGreaterThanOrEqual(0.5);
+    expect(autumn.filter.hueRotateDeg).toBeLessThanOrEqual(-18);
+    expect(autumn.filter.saturate).toBeGreaterThan(1.3);
+    expect(autumn.overlay.tintRgb[0]).toBeGreaterThan(190);
+    expect(autumn.overlay.tintRgb[0]).toBeGreaterThan(autumn.overlay.tintRgb[1] + 60);
+    expect(autumn.overlay.tintRgb[2]).toBeLessThan(70);
+    expect(autumn.overlay.amberAlpha).toBeGreaterThan(0.5);
+
+    // Winter: strongly desaturated & lifted frost/snow brightness + cool snow overlay
+    expect(winter.filter.saturate).toBeLessThanOrEqual(0.42);
+    expect(winter.filter.brightness).toBeGreaterThanOrEqual(1.1);
+    expect(winter.overlay.tintRgb[2]).toBeGreaterThanOrEqual(winter.overlay.tintRgb[1]);
+    expect(winter.overlay.tintRgb[1]).toBeGreaterThanOrEqual(winter.overlay.tintRgb[0]);
+    expect(winter.overlay.tintRgb[0]).toBeGreaterThanOrEqual(220);
+    expect(winter.overlay.snowAlpha).toBeGreaterThan(0.6);
+
+    // Smooth transition from spring -> winter: monotonic midpoint interpolation
+    const transition = { fromSeason: 'spring' as const, toSeason: 'winter' as const, startMs: 1000, durationMs: 720 };
+    const atStart = resolveSeasonalPlantSpriteTreatment('winter', transition, 1000, false);
+    const atMid = resolveSeasonalPlantSpriteTreatment('winter', transition, 1360, false);
+    const atEnd = resolveSeasonalPlantSpriteTreatment('winter', transition, 1720, false);
+
+    expect(atStart.filter.saturate).toBeCloseTo(spring.filter.saturate, 3);
+    expect(atEnd.filter.saturate).toBeCloseTo(winter.filter.saturate, 3);
+    expect(atMid.filter.saturate).toBeLessThan(spring.filter.saturate);
+    expect(atMid.filter.saturate).toBeGreaterThan(winter.filter.saturate);
+    expect(atMid.overlay.blossomAlpha).toBeGreaterThan(0.1);
+    expect(atMid.overlay.snowAlpha).toBeGreaterThan(0.1);
+    expect(atMid.cssFilter).not.toBe(spring.cssFilter);
+    expect(atMid.cssFilter).not.toBe(winter.cssFilter);
+
+    // Reduced motion snaps straight to target season with no intermediate blend
+    const reduced = resolveSeasonalPlantSpriteTreatment('winter', transition, 1180, true);
+    expect(reduced.cssFilter).toBe(winter.cssFilter);
+    expect(reduced.overlay.snowAlpha).toBeCloseTo(winter.overlay.snowAlpha, 4);
+    expect(reduced.overlay.blossomAlpha).toBe(0);
+
+    // Stale transition (pointing to an older season before effect syncs) never overrides requested season
+    const stale = resolveSeasonalPlantSpriteTreatment(
+      'autumn',
+      { fromSeason: 'spring', toSeason: 'summer', startMs: 0, durationMs: 720 },
+      5000,
+      false,
+    );
+    expect(stale.cssFilter).toBe(autumn.cssFilter);
+    expect(stale.overlay.amberAlpha).toBeCloseTo(autumn.overlay.amberAlpha, 4);
   });
 });

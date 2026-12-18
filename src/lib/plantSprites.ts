@@ -1,4 +1,5 @@
-import type { GrowthStage, MemoryKind } from '../types';
+import type { GrowthStage, MemoryKind, Season } from '../types';
+import { resolveSeasonCrossfade, type SeasonTransitionState } from './seasonBackgrounds';
 
 export type PlantSpriteCategory = 'shrub' | 'grass' | 'tree' | 'herb';
 export type PlantSpriteTier = 'young' | 'mature' | 'flourishing';
@@ -30,26 +31,26 @@ const KIND_TO_CATEGORY: Readonly<Record<MemoryKind, PlantSpriteCategory>> = {
 const STAGE_FOUR_SCALE_MULTIPLIER = 1.18;
 
 const BASE_HEIGHT_BY_CATEGORY: Readonly<Record<PlantSpriteCategory, readonly number[]>> = {
-  tree: [24, 44, 60, 72, 72],
-  shrub: [20, 28, 36, 45, 45],
-  grass: [20, 29, 38, 46, 46],
-  herb: [20, 24, 30, 37, 37],
+  tree: [30, 56, 76, 94, 94],
+  shrub: [28, 39, 50, 62, 62],
+  grass: [28, 40, 52, 64, 64],
+  herb: [28, 35, 44, 54, 54],
 };
 
 const FALLBACK_ASPECT_BY_KEY: Readonly<Record<PlantSpriteKey, number>> = {
-  sprout: 378 / 384,
-  'shrub-young': 512 / 464,
-  'shrub-mature': 480 / 512,
-  'shrub-flourishing': 433 / 512,
-  'grass-young': 311 / 512,
-  'grass-mature': 242 / 512,
-  'grass-flourishing': 226 / 512,
-  'tree-young': 293 / 512,
-  'tree-mature': 263 / 512,
-  'tree-flourishing': 354 / 512,
-  'herb-young': 429 / 512,
-  'herb-mature': 390 / 512,
-  'herb-flourishing': 344 / 512,
+  sprout: 343 / 291,
+  'shrub-young': 307 / 266,
+  'shrub-mature': 470 / 426,
+  'shrub-flourishing': 512 / 440,
+  'grass-young': 171 / 187,
+  'grass-mature': 238 / 395,
+  'grass-flourishing': 324 / 512,
+  'tree-young': 213 / 295,
+  'tree-mature': 349 / 368,
+  'tree-flourishing': 512 / 496,
+  'herb-young': 163 / 197,
+  'herb-mature': 337 / 324,
+  'herb-flourishing': 445 / 483,
 };
 
 export interface DrawablePlantSprite {
@@ -157,6 +158,109 @@ export function computePlantSpriteLayout(input: {
     haloRx,
     haloRy,
   };
+}
+
+export interface PlantSpriteFilterParams {
+  sepia: number;
+  hueRotateDeg: number;
+  saturate: number;
+  brightness: number;
+  contrast: number;
+}
+
+export interface PlantSpriteOverlayParams {
+  tintRgb: readonly [number, number, number];
+  tintAlpha: number;
+  blossomAlpha: number;
+  sunlitAlpha: number;
+  amberAlpha: number;
+  snowAlpha: number;
+}
+
+export interface SeasonalPlantSpriteTreatment {
+  filter: PlantSpriteFilterParams;
+  cssFilter: string;
+  overlay: PlantSpriteOverlayParams;
+}
+
+function formatPlantSpriteCssFilter(filter: PlantSpriteFilterParams): string {
+  return `sepia(${filter.sepia.toFixed(3)}) hue-rotate(${filter.hueRotateDeg.toFixed(1)}deg) saturate(${filter.saturate.toFixed(3)}) brightness(${filter.brightness.toFixed(3)}) contrast(${filter.contrast.toFixed(3)})`;
+}
+
+function buildSeasonalTreatment(
+  filter: PlantSpriteFilterParams,
+  overlay: PlantSpriteOverlayParams,
+): SeasonalPlantSpriteTreatment {
+  return {
+    filter,
+    cssFilter: formatPlantSpriteCssFilter(filter),
+    overlay,
+  };
+}
+
+const SEASONAL_PLANT_SPRITE_TREATMENTS: Readonly<Record<Season, SeasonalPlantSpriteTreatment>> = {
+  spring: buildSeasonalTreatment(
+    { sepia: 0.08, hueRotateDeg: -8, saturate: 1.08, brightness: 1.06, contrast: 0.98 },
+    { tintRgb: [246, 178, 198], tintAlpha: 0.24, blossomAlpha: 0.78, sunlitAlpha: 0, amberAlpha: 0, snowAlpha: 0 },
+  ),
+  summer: buildSeasonalTreatment(
+    { sepia: 0, hueRotateDeg: -4, saturate: 1.24, brightness: 1.01, contrast: 1.05 },
+    { tintRgb: [92, 168, 78], tintAlpha: 0.16, blossomAlpha: 0, sunlitAlpha: 0.52, amberAlpha: 0, snowAlpha: 0 },
+  ),
+  autumn: buildSeasonalTreatment(
+    { sepia: 0.62, hueRotateDeg: -26, saturate: 1.58, brightness: 0.95, contrast: 1.04 },
+    { tintRgb: [212, 108, 42], tintAlpha: 0.28, blossomAlpha: 0, sunlitAlpha: 0, amberAlpha: 0.82, snowAlpha: 0 },
+  ),
+  winter: buildSeasonalTreatment(
+    { sepia: 0.06, hueRotateDeg: 24, saturate: 0.32, brightness: 1.14, contrast: 0.93 },
+    { tintRgb: [232, 240, 250], tintAlpha: 0.32, blossomAlpha: 0, sunlitAlpha: 0, amberAlpha: 0, snowAlpha: 0.86 },
+  ),
+};
+
+function lerp(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function resolveSeasonalPlantSpriteTreatment(
+  season: Season,
+  transition?: SeasonTransitionState | null,
+  nowMs = 0,
+  reducedMotion = false,
+): SeasonalPlantSpriteTreatment {
+  if (!transition || transition.toSeason !== season) {
+    return SEASONAL_PLANT_SPRITE_TREATMENTS[season];
+  }
+  const crossfade = resolveSeasonCrossfade(transition, nowMs, reducedMotion);
+  if (!crossfade.isActive || !crossfade.overlaySeason) {
+    return SEASONAL_PLANT_SPRITE_TREATMENTS[season];
+  }
+
+  const from = SEASONAL_PLANT_SPRITE_TREATMENTS[crossfade.baseSeason];
+  const to = SEASONAL_PLANT_SPRITE_TREATMENTS[crossfade.overlaySeason];
+  const t = crossfade.overlayAlpha;
+
+  const filter: PlantSpriteFilterParams = {
+    sepia: lerp(from.filter.sepia, to.filter.sepia, t),
+    hueRotateDeg: lerp(from.filter.hueRotateDeg, to.filter.hueRotateDeg, t),
+    saturate: lerp(from.filter.saturate, to.filter.saturate, t),
+    brightness: lerp(from.filter.brightness, to.filter.brightness, t),
+    contrast: lerp(from.filter.contrast, to.filter.contrast, t),
+  };
+
+  const overlay: PlantSpriteOverlayParams = {
+    tintRgb: [
+      Math.round(lerp(from.overlay.tintRgb[0], to.overlay.tintRgb[0], t)),
+      Math.round(lerp(from.overlay.tintRgb[1], to.overlay.tintRgb[1], t)),
+      Math.round(lerp(from.overlay.tintRgb[2], to.overlay.tintRgb[2], t)),
+    ],
+    tintAlpha: lerp(from.overlay.tintAlpha, to.overlay.tintAlpha, t),
+    blossomAlpha: lerp(from.overlay.blossomAlpha, to.overlay.blossomAlpha, t),
+    sunlitAlpha: lerp(from.overlay.sunlitAlpha, to.overlay.sunlitAlpha, t),
+    amberAlpha: lerp(from.overlay.amberAlpha, to.overlay.amberAlpha, t),
+    snowAlpha: lerp(from.overlay.snowAlpha, to.overlay.snowAlpha, t),
+  };
+
+  return buildSeasonalTreatment(filter, overlay);
 }
 
 export function isPlantSpriteReady(

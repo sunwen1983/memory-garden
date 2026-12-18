@@ -14,7 +14,9 @@ import { LocalCaptionService, LocalMediaStore } from '../lib/storage';
 import {
   GardenCanvas,
   resolveGardenCanvasClick,
+  resolveGardenCanvasHover,
   resolveStoneRingActivation,
+  resolveStoneRingHover,
 } from './GardenCanvas';
 import { PlantMemoryModal } from './PlantMemoryModal';
 
@@ -417,6 +419,193 @@ describe('sprite-rendered plant click reachability across GardenCanvas seam', ()
         kind: 'memory',
         memoryId: box.memoryId,
       });
+    }
+  });
+});
+
+describe('unified clickable guidance (hover/click parity across entire canvas)', () => {
+  const referenceDate = new Date('2026-12-15T12:00:00Z');
+  const width = 1080;
+  const height = 640;
+
+  it('guarantees zero clickable-but-unhinted spots across sky, pond, green lawn, beds, grove, rings, and plants in West & East gardens', () => {
+    const seeds = createDemoSeedMemories(referenceDate);
+    const metrics = getSceneMetrics(width, height, 'west');
+    const occupied = new Set(seeds.map((m) => m.anchorId));
+    const hitBoxes: PlantHitBox[] = seeds.map((mem) => {
+      const anchor = findAnchor(mem.anchorId)!;
+      const pt = metrics.projectPoint(anchor.x, anchor.y);
+      return { memoryId: mem.id, x: pt.x, y: pt.y - 32, radius: 30 };
+    });
+
+    // Exhaustive grid sweep across the whole viewport: hover MUST match click 1:1 everywhere
+    let plantableGroundHits = 0;
+    let memoryHits = 0;
+    let nonInteractiveHits = 0;
+
+    for (let gx = 0.04; gx <= 0.96; gx += 0.06) {
+      for (let gy = 0.06; gy <= 0.96; gy += 0.06) {
+        const x = gx * width;
+        const y = gy * height;
+        const click = resolveGardenCanvasClick({
+          x,
+          y,
+          width,
+          height,
+          hitBoxes,
+          occupiedAnchorIds: occupied,
+          section: 'west',
+        });
+        const hover = resolveGardenCanvasHover({
+          x,
+          y,
+          width,
+          height,
+          hitBoxes,
+          occupiedAnchorIds: occupied,
+          section: 'west',
+          memories: seeds,
+          referenceDate,
+          locale: 'en',
+        });
+
+        if (click === null) {
+          nonInteractiveHits += 1;
+          expect(hover.kind, `unclickable (${gx.toFixed(2)}, ${gy.toFixed(2)}) must not hint`).toBe('none');
+          expect(hover.plantableGroundHovered).toBe(false);
+          expect(hover.hoveredAnchorId).toBeNull();
+          expect(hover.tooltip).toBeNull();
+        } else if (click.kind === 'memory') {
+          memoryHits += 1;
+          expect(hover.kind).toBe('memory');
+          if (hover.kind === 'memory') {
+            expect(hover.memoryId).toBe(click.memoryId);
+            expect(hover.plantableGroundHovered).toBe(false);
+            expect(hover.tooltip).not.toBeNull();
+          }
+        } else {
+          plantableGroundHits += 1;
+          expect(
+            hover.kind,
+            `clickable green spot (${gx.toFixed(2)}, ${gy.toFixed(2)}) must be hinted as plantable`,
+          ).toBe('plantable');
+          if (hover.kind === 'plantable') {
+            expect(hover.anchor.id).toBe(click.anchor.id);
+            expect(hover.hoveredAnchorId).toBe(click.anchor.id);
+            expect(hover.plantableGroundHovered).toBe(true);
+            expect(hover.tooltip.title).toBe(click.anchor.labelEn);
+            expect(hover.tooltip.subtitle).toBe('Plant here');
+          }
+        }
+      }
+    }
+
+    // Sanity: sweep actually exercised all three categories (sky/pond, plants, open plantable green)
+    expect(nonInteractiveHits).toBeGreaterThan(20);
+    expect(memoryHits).toBeGreaterThan(0);
+    expect(plantableGroundHits).toBeGreaterThan(40);
+
+    // Open green bed far from any stone ring shows Chinese "种在这里" tooltip + plantable breathing flag
+    const openGreenPt = metrics.projectPoint(0.22, 0.63);
+    const zhHover = resolveGardenCanvasHover({
+      x: openGreenPt.x,
+      y: openGreenPt.y,
+      width,
+      height,
+      hitBoxes,
+      occupiedAnchorIds: occupied,
+      section: 'west',
+      memories: seeds,
+      referenceDate,
+      locale: 'zh',
+    });
+    expect(zhHover.kind).toBe('plantable');
+    if (zhHover.kind === 'plantable') {
+      expect(zhHover.plantableGroundHovered).toBe(true);
+      expect(zhHover.tooltip.subtitle).toBe('种在这里');
+    }
+
+    // Full garden (all 16 anchors occupied) -> green ground is neither clickable nor hinted
+    const allWestOccupied = new Set(GARDEN_ANCHORS.map((a) => a.id));
+    const fullHover = resolveGardenCanvasHover({
+      x: openGreenPt.x,
+      y: openGreenPt.y,
+      width,
+      height,
+      hitBoxes: [],
+      occupiedAnchorIds: allWestOccupied,
+      section: 'west',
+      memories: [],
+      referenceDate,
+      locale: 'en',
+    });
+    expect(fullHover.kind).toBe('none');
+    expect(fullHover.plantableGroundHovered).toBe(false);
+    expect(fullHover.tooltip).toBeNull();
+
+    // East Garden parity: hovering open east lawn matches east click target and hints "Plant here"
+    const eastMetrics = getSceneMetrics(width, height, 'east');
+    const eastLawnPt = eastMetrics.projectPoint(0.75, 0.72);
+    const eastClick = resolveGardenCanvasClick({
+      x: eastLawnPt.x,
+      y: eastLawnPt.y,
+      width,
+      height,
+      hitBoxes: [],
+      occupiedAnchorIds: new Set(),
+      section: 'east',
+    });
+    const eastHover = resolveGardenCanvasHover({
+      x: eastLawnPt.x,
+      y: eastLawnPt.y,
+      width,
+      height,
+      hitBoxes: [],
+      occupiedAnchorIds: new Set(),
+      section: 'east',
+      memories: [],
+      referenceDate,
+      locale: 'en',
+    });
+    expect(eastClick?.kind).toBe('anchor');
+    expect(eastHover.kind).toBe('plantable');
+    if (eastClick?.kind === 'anchor' && eastHover.kind === 'plantable') {
+      expect(eastHover.anchor.id).toBe(eastClick.anchor.id);
+      expect(eastHover.tooltip.subtitle).toBe('Plant here');
+    }
+
+    // Stone ring hover matches resolveStoneRingActivation (yields to overlapping plant on pointer, keeps anchor on keyboard focus)
+    const emptyAnchor = findAnchor('bed-terrace')!;
+    const overlappingPlantBox = hitBoxes[0];
+    const stoneOverPlant = resolveStoneRingHover({
+      anchor: emptyAnchor,
+      anchorPoint: metrics.projectPoint(emptyAnchor.x, emptyAnchor.y),
+      pointerCoords: { x: overlappingPlantBox.x, y: overlappingPlantBox.y },
+      hitBoxes,
+      memories: seeds,
+      referenceDate,
+      locale: 'en',
+    });
+    expect(stoneOverPlant.kind).toBe('memory');
+    if (stoneOverPlant.kind === 'memory') {
+      expect(stoneOverPlant.memoryId).toBe(overlappingPlantBox.memoryId);
+      expect(stoneOverPlant.plantableGroundHovered).toBe(false);
+    }
+
+    const stoneKeyboardFocus = resolveStoneRingHover({
+      anchor: emptyAnchor,
+      anchorPoint: metrics.projectPoint(emptyAnchor.x, emptyAnchor.y),
+      pointerCoords: null,
+      hitBoxes,
+      memories: seeds,
+      referenceDate,
+      locale: 'en',
+    });
+    expect(stoneKeyboardFocus.kind).toBe('plantable');
+    if (stoneKeyboardFocus.kind === 'plantable') {
+      expect(stoneKeyboardFocus.hoveredAnchorId).toBe(emptyAnchor.id);
+      expect(stoneKeyboardFocus.plantableGroundHovered).toBe(true);
+      expect(stoneKeyboardFocus.tooltip.subtitle).toBe('Plant here');
     }
   });
 });
