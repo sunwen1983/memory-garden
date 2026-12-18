@@ -209,8 +209,9 @@ body,
   background: #f2f1e4;
 }
 
-.garden-stage.is-east-garden .garden-canvas {
-  filter: hue-rotate(-6deg) saturate(1.03);
+.garden-stage.is-paused .stone-ring-btn::after,
+.garden-stage.is-paused .east-garden-beacon::before {
+  animation-play-state: paused;
 }
 
 .garden-canvas {
@@ -272,6 +273,7 @@ body,
 .stone-ring-btn.is-hovered::after {
   border-color: rgba(255, 246, 214, 0.92);
   box-shadow: 0 0 14px rgba(250, 220, 134, 0.65);
+  will-change: transform, opacity;
 }
 
 .stone-ring-btn:focus-visible {
@@ -312,6 +314,7 @@ body,
   border: 1.5px solid rgba(199, 148, 63, 0.68);
   box-shadow: 0 0 14px rgba(248, 206, 112, 0.65);
   z-index: -1;
+  will-change: transform, opacity;
   animation: stone-ring-pulse 3s ease-in-out infinite;
 }
 

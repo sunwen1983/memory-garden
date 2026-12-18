@@ -238,6 +238,87 @@ export function resolveStoneRingHover(input: {
   });
 }
 
+export interface GardenAnimationState {
+  isDocumentHidden: boolean;
+  isInViewport: boolean;
+  reducedMotion: boolean;
+}
+
+export interface GardenAnimationController {
+  start: () => void;
+  setState: (patch: Partial<GardenAnimationState>) => void;
+  requestSingleFrame: () => void;
+  dispose: () => void;
+}
+
+export function createGardenAnimationController(options: {
+  onFrame: (nowMs: number) => void;
+  requestAnimationFrame: (callback: (nowMs: number) => void) => number;
+  cancelAnimationFrame: (id: number) => void;
+  initialState: GardenAnimationState;
+}): GardenAnimationController {
+  const { onFrame, requestAnimationFrame: raf, cancelAnimationFrame: caf } = options;
+  let state: GardenAnimationState = { ...options.initialState };
+  let rafId: number | null = null;
+  let started = false;
+  let disposed = false;
+
+  const isVisible = () => !state.isDocumentHidden && state.isInViewport;
+
+  const cancelPending = () => {
+    if (rafId !== null) {
+      caf(rafId);
+      rafId = null;
+    }
+  };
+
+  const scheduleNext = () => {
+    if (disposed || !started || !isVisible() || rafId !== null) return;
+    rafId = raf((nowMs) => {
+      rafId = null;
+      if (disposed || !started || !isVisible()) return;
+      onFrame(nowMs);
+      if (!disposed && started && isVisible() && !state.reducedMotion) {
+        scheduleNext();
+      }
+    });
+  };
+
+  return {
+    start() {
+      if (disposed) return;
+      started = true;
+      if (isVisible()) {
+        scheduleNext();
+      }
+    },
+    setState(patch) {
+      if (disposed) return;
+      const wasVisible = isVisible();
+      const wasReduced = state.reducedMotion;
+      state = { ...state, ...patch };
+      const nowVisible = isVisible();
+      if (!nowVisible) {
+        cancelPending();
+        return;
+      }
+      if (!started) return;
+      if (!wasVisible || wasReduced !== state.reducedMotion) {
+        scheduleNext();
+      }
+    },
+    requestSingleFrame() {
+      if (disposed || !started || !isVisible()) return;
+      scheduleNext();
+    },
+    dispose() {
+      disposed = true;
+      started = false;
+      cancelPending();
+    },
+  };
+}
+
 interface GardenCanvasProps {
   memories: readonly Memory[];
   section?: GardenSection;
@@ -271,6 +352,7 @@ export function GardenCanvas({
 }: GardenCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const animationControllerRef = useRef<GardenAnimationController | null>(null);
   const hitBoxesRef = useRef<PlantHitBox[]>([]);
   const sizeRef = useRef({ width: 1080, height: 620 });
   const backgroundImagesRef = useRef<SeasonBackgroundImages>({});
@@ -284,6 +366,7 @@ export function GardenCanvas({
 
   const [stageSize, setStageSize] = useState({ width: 1080, height: 620 });
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [isAnimationPaused, setIsAnimationPaused] = useState(false);
   const [hoveredMemoryId, setHoveredMemoryId] = useState<string | null>(null);
   const [hoveredAnchorId, setHoveredAnchorId] = useState<string | null>(null);
   const [hoveredPlantableGround, setHoveredPlantableGround] = useState(false);
@@ -335,8 +418,9 @@ export function GardenCanvas({
   }, []);
 
   useEffect(() => {
-    const preloadedBackgrounds = preloadSeasonBackgrounds();
-    const preloadedSprites = preloadPlantSprites();
+    const requestFrame = () => animationControllerRef.current?.requestSingleFrame();
+    const preloadedBackgrounds = preloadSeasonBackgrounds(requestFrame);
+    const preloadedSprites = preloadPlantSprites(requestFrame);
     backgroundImagesRef.current = preloadedBackgrounds.images;
     plantSpritesRef.current = preloadedSprites.images;
     return () => {
@@ -387,9 +471,80 @@ export function GardenCanvas({
   };
 
   useEffect(() => {
+    animationControllerRef.current?.setState({ reducedMotion });
+  }, [reducedMotion]);
+
+  useEffect(() => {
+    animationControllerRef.current?.requestSingleFrame();
+  }, [
+    memories,
+    section,
+    season,
+    dusk,
+    referenceDate,
+    selectedMemoryId,
+    hoveredMemoryId,
+    hoveredAnchorId,
+    hoveredPlantableGround,
+    recentPlantedIds,
+    recentWateredIds,
+  ]);
+
+  useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
+
+    const startMs = performance.now();
+    const drawFrame = (nowMs: number) => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      const { width, height } = sizeRef.current;
+      const dpr = canvas.width / width;
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      const s = stateRef.current;
+      hitBoxesRef.current = renderGardenScene(ctx, {
+        width,
+        height,
+        season: s.season,
+        dusk: s.dusk,
+        timeSec: (nowMs - startMs) / 1000,
+        referenceDate: s.referenceDate,
+        memories: s.memories,
+        section: s.section,
+        selectedMemoryId: s.selectedMemoryId,
+        hoveredMemoryId: s.hoveredMemoryId,
+        hoveredAnchorId: s.hoveredAnchorId,
+        hoveredPlantableGround: s.hoveredPlantableGround,
+        hoveredGroundPoint: hoveredGroundPointRef.current,
+        recentPlantedIds: s.recentPlantedIds,
+        recentWateredIds: s.recentWateredIds,
+        nowMs,
+        reducedMotion: s.reducedMotion,
+        backgroundImages: backgroundImagesRef.current,
+        seasonTransition: seasonTransitionRef.current,
+        plantSprites: plantSpritesRef.current,
+      });
+      ctx.restore();
+    };
+
+    let isDocumentHidden = typeof document !== 'undefined' ? document.hidden : false;
+    let isInViewport = true;
+    const syncPausedUi = () => setIsAnimationPaused(isDocumentHidden || !isInViewport);
+    syncPausedUi();
+
+    const controller = createGardenAnimationController({
+      onFrame: drawFrame,
+      requestAnimationFrame: (cb) => window.requestAnimationFrame(cb),
+      cancelAnimationFrame: (id) => window.cancelAnimationFrame(id),
+      initialState: {
+        isDocumentHidden,
+        isInViewport,
+        reducedMotion: stateRef.current.reducedMotion,
+      },
+    });
+    animationControllerRef.current = controller;
 
     const resize = () => {
       const rect = container.getBoundingClientRect();
@@ -406,54 +561,42 @@ export function GardenCanvas({
       setStageSize((prev) =>
         prev.width === width && prev.height === height ? prev : { width, height },
       );
+      controller.requestSingleFrame();
     };
 
     resize();
-    const observer = new ResizeObserver(resize);
-    observer.observe(container);
+    const resizeObserver = new ResizeObserver(resize);
+    resizeObserver.observe(container);
 
-    let rafId = 0;
-    const startMs = performance.now();
-
-    const frame = (nowMs: number) => {
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
-        const { width, height } = sizeRef.current;
-        const dpr = canvas.width / width;
-        ctx.save();
-        ctx.scale(dpr, dpr);
-        const s = stateRef.current;
-        hitBoxesRef.current = renderGardenScene(ctx, {
-          width,
-          height,
-          season: s.season,
-          dusk: s.dusk,
-          timeSec: (nowMs - startMs) / 1000,
-          referenceDate: s.referenceDate,
-          memories: s.memories,
-          section: s.section,
-          selectedMemoryId: s.selectedMemoryId,
-          hoveredMemoryId: s.hoveredMemoryId,
-          hoveredAnchorId: s.hoveredAnchorId,
-          hoveredPlantableGround: s.hoveredPlantableGround,
-          hoveredGroundPoint: hoveredGroundPointRef.current,
-          recentPlantedIds: s.recentPlantedIds,
-          recentWateredIds: s.recentWateredIds,
-          nowMs,
-          reducedMotion: s.reducedMotion,
-          backgroundImages: backgroundImagesRef.current,
-          seasonTransition: seasonTransitionRef.current,
-          plantSprites: plantSpritesRef.current,
-        });
-        ctx.restore();
-      }
-      rafId = requestAnimationFrame(frame);
+    const handleVisibilityChange = () => {
+      isDocumentHidden = document.hidden;
+      syncPausedUi();
+      controller.setState({ isDocumentHidden });
     };
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
-    rafId = requestAnimationFrame(frame);
+    let intersectionObserver: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          const entry = entries[entries.length - 1];
+          if (!entry) return;
+          isInViewport = entry.isIntersecting;
+          syncPausedUi();
+          controller.setState({ isInViewport });
+        },
+        { threshold: 0 },
+      );
+      intersectionObserver.observe(container);
+    }
+
+    controller.start();
     return () => {
-      cancelAnimationFrame(rafId);
-      observer.disconnect();
+      controller.dispose();
+      animationControllerRef.current = null;
+      resizeObserver.disconnect();
+      intersectionObserver?.disconnect();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
   }, []);
 
@@ -474,6 +617,7 @@ export function GardenCanvas({
     setHoveredPlantableGround(resolution.plantableGroundHovered);
     hoveredGroundPointRef.current = resolution.plantableGroundHovered ? groundPoint : null;
     setTooltip(resolution.tooltip);
+    animationControllerRef.current?.requestSingleFrame();
   };
 
   const handleMouseMove = (event: React.MouseEvent<HTMLCanvasElement>) => {
@@ -571,7 +715,7 @@ export function GardenCanvas({
 
   return (
     <div
-      className={`garden-stage ${section === 'east' ? 'is-east-garden' : ''}`}
+      className={`garden-stage ${section === 'east' ? 'is-east-garden' : ''} ${isAnimationPaused ? 'is-paused' : ''}`}
       data-garden-section={section}
       ref={containerRef}
     >

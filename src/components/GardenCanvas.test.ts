@@ -13,6 +13,7 @@ import { createDemoSeedMemories } from '../lib/seed';
 import { LocalCaptionService, LocalMediaStore } from '../lib/storage';
 import {
   GardenCanvas,
+  createGardenAnimationController,
   resolveGardenCanvasClick,
   resolveGardenCanvasHover,
   resolveStoneRingActivation,
@@ -607,5 +608,95 @@ describe('unified clickable guidance (hover/click parity across entire canvas)',
       expect(stoneKeyboardFocus.plantableGroundHovered).toBe(true);
       expect(stoneKeyboardFocus.tooltip.subtitle).toBe('Plant here');
     }
+  });
+});
+
+describe('createGardenAnimationController (offscreen & reduced-motion pausing)', () => {
+  function createMockRaf() {
+    let nextId = 1;
+    const queue = new Map<number, (nowMs: number) => void>();
+    return {
+      requestFrame: (cb: (nowMs: number) => void) => {
+        const id = nextId++;
+        queue.set(id, cb);
+        return id;
+      },
+      cancelFrame: (id: number) => {
+        queue.delete(id);
+      },
+      pendingCount: () => queue.size,
+      flushNext: (nowMs: number) => {
+        const first = queue.entries().next();
+        if (first.done) return false;
+        const [id, cb] = first.value;
+        queue.delete(id);
+        cb(nowMs);
+        return true;
+      },
+    };
+  }
+
+  it('runs continuously when visible, pauses when hidden or offscreen, and renders on-demand only under reducedMotion', () => {
+    const raf = createMockRaf();
+    const drawnTimes: number[] = [];
+
+    const controller = createGardenAnimationController({
+      onFrame: (nowMs) => drawnTimes.push(nowMs),
+      requestAnimationFrame: raf.requestFrame,
+      cancelAnimationFrame: raf.cancelFrame,
+      initialState: {
+        isDocumentHidden: false,
+        isInViewport: true,
+        reducedMotion: false,
+      },
+    });
+
+    // Normal visible state: ticks continuously
+    controller.start();
+    expect(raf.pendingCount()).toBe(1);
+    raf.flushNext(16);
+    raf.flushNext(32);
+    expect(drawnTimes).toEqual([16, 32]);
+    expect(raf.pendingCount()).toBe(1);
+
+    // Document hidden -> cancels pending RAF and ignores on-demand requests while hidden
+    controller.setState({ isDocumentHidden: true });
+    expect(raf.pendingCount()).toBe(0);
+    controller.requestSingleFrame();
+    expect(raf.pendingCount()).toBe(0);
+
+    // Returning to visible resumes continuous RAF
+    controller.setState({ isDocumentHidden: false });
+    expect(raf.pendingCount()).toBe(1);
+    raf.flushNext(100);
+    expect(drawnTimes).toEqual([16, 32, 100]);
+    expect(raf.pendingCount()).toBe(1);
+
+    // Scrolled offscreen -> cancels pending RAF immediately
+    controller.setState({ isInViewport: false });
+    expect(raf.pendingCount()).toBe(0);
+    controller.requestSingleFrame();
+    expect(raf.pendingCount()).toBe(0);
+
+    // Back in viewport with prefers-reduced-motion: renders ONE frame then stops (0 continuous RAF)
+    controller.setState({ isInViewport: true, reducedMotion: true });
+    expect(raf.pendingCount()).toBe(1);
+    raf.flushNext(200);
+    expect(drawnTimes).toEqual([16, 32, 100, 200]);
+    expect(raf.pendingCount(), 'reducedMotion must not keep scheduling continuous RAF frames').toBe(0);
+
+    // State/image update under reducedMotion triggers exactly one coalesced on-demand frame
+    controller.requestSingleFrame();
+    controller.requestSingleFrame();
+    expect(raf.pendingCount()).toBe(1);
+    raf.flushNext(250);
+    expect(drawnTimes).toEqual([16, 32, 100, 200, 250]);
+    expect(raf.pendingCount()).toBe(0);
+
+    // Disposing cancels any pending frame cleanly
+    controller.setState({ reducedMotion: false });
+    expect(raf.pendingCount()).toBe(1);
+    controller.dispose();
+    expect(raf.pendingCount()).toBe(0);
   });
 });

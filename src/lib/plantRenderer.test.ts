@@ -2395,7 +2395,8 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         y1: number;
         stops: Array<{ offset: number; color: string }>;
       }> = [];
-      const compositeBlits: Array<{ alpha: number; filter: string; op: string }> = [];
+      const compositeBlits: Array<{ alpha: number; filter: string; op: string; canvas: unknown }> = [];
+      const mainBlitAlphaByCanvas = new Map<unknown, number>();
 
       const prevDocument = globalThis.document;
       try {
@@ -2450,18 +2451,7 @@ describe('sprite plant rendering and silhouette contour glow', () => {
                 },
               };
             };
-            rawS.drawImage = (img: unknown, dx: number, dy: number) => {
-              if (spriteImages.has(img) && rawS.globalCompositeOperation === 'destination-out') {
-                topEdgeSubtractions.push({ dx, dy });
-              } else if (!spriteImages.has(img) && rawS.globalCompositeOperation === 'source-atop') {
-                compositeBlits.push({
-                  alpha: Number(rawS.globalAlpha ?? 1),
-                  filter: String(rawS.filter ?? 'none'),
-                  op: String(rawS.globalCompositeOperation),
-                });
-              }
-            };
-            return {
+            const canvasObj = {
               get width() {
                 return cw;
               },
@@ -2476,13 +2466,40 @@ describe('sprite plant rendering and silhouette contour glow', () => {
               },
               getContext: () => sCtx,
             };
+            rawS.drawImage = (img: unknown, dx: number, dy: number) => {
+              if (spriteImages.has(img) && rawS.globalCompositeOperation === 'destination-out') {
+                topEdgeSubtractions.push({ dx, dy });
+              } else if (!spriteImages.has(img) && rawS.globalCompositeOperation === 'source-atop') {
+                compositeBlits.push({
+                  alpha: Number(rawS.globalAlpha ?? 1),
+                  filter: String(rawS.filter ?? 'none'),
+                  op: String(rawS.globalCompositeOperation),
+                  canvas: canvasObj,
+                });
+              }
+            };
+            return canvasObj;
           },
         };
 
         const { ctx, issues } = createValidatingCanvasMock();
         const rawCtx = ctx as unknown as Record<string, unknown>;
+        const mainStack: number[] = [];
         rawCtx.filter = 'none';
-        rawCtx.drawImage = () => undefined;
+        rawCtx.globalAlpha = 1;
+        const origMainSave = rawCtx.save as () => void;
+        const origMainRestore = rawCtx.restore as () => void;
+        rawCtx.save = () => {
+          mainStack.push(Number(rawCtx.globalAlpha ?? 1));
+          origMainSave();
+        };
+        rawCtx.restore = () => {
+          rawCtx.globalAlpha = mainStack.pop() ?? 1;
+          origMainRestore();
+        };
+        rawCtx.drawImage = (img: unknown) => {
+          mainBlitAlphaByCanvas.set(img, Number(rawCtx.globalAlpha ?? 1));
+        };
         rawCtx.createPattern = () => ({});
 
         renderGardenScene(ctx, {
@@ -2505,7 +2522,18 @@ describe('sprite plant rendering and silhouette contour glow', () => {
           plantSprites,
         });
 
-        return { issues, snowEllipses, topEdgeSubtractions, linearGradients, compositeBlits };
+        const effectiveSnowAlpha =
+          compositeBlits.length > 0
+            ? compositeBlits[0].alpha * (mainBlitAlphaByCanvas.get(compositeBlits[0].canvas) ?? 1)
+            : 0;
+        return {
+          issues,
+          snowEllipses,
+          topEdgeSubtractions,
+          linearGradients,
+          compositeBlits,
+          effectiveSnowAlpha,
+        };
       } finally {
         (globalThis as { document?: unknown }).document = prevDocument;
       }
@@ -2534,11 +2562,11 @@ describe('sprite plant rendering and silhouette contour glow', () => {
     const snowGrads = settledWinterSnow.linearGradients.filter((g) => g.y1 > g.y0 && g.stops.length >= 2);
     expect(snowGrads.length).toBeGreaterThanOrEqual(1);
     expect(snowGrads[0].stops[snowGrads[0].stops.length - 1].color).toMatch(/,\s*0(?:\.0+)?\s*\)$/);
-    // Composites softly (with blur) and scales opacity smoothly during spring -> winter crossfade
+    // Composites softly (with blur) and scales effective opacity smoothly during spring -> winter crossfade
     expect(settledWinterSnow.compositeBlits.length).toBeGreaterThanOrEqual(1);
     expect(settledWinterSnow.compositeBlits[0].filter).toMatch(/blur\(/);
-    expect(midTransitionSnow.compositeBlits[0].alpha).toBeGreaterThan(0.05);
-    expect(midTransitionSnow.compositeBlits[0].alpha).toBeLessThan(settledWinterSnow.compositeBlits[0].alpha);
+    expect(midTransitionSnow.effectiveSnowAlpha).toBeGreaterThan(0.05);
+    expect(midTransitionSnow.effectiveSnowAlpha).toBeLessThan(settledWinterSnow.effectiveSnowAlpha);
   });
 
   it('draws a breathing highlight clipped to the clickable plantable green area (excluding sky and pond) on hover, pulses over time, freezes on reducedMotion, and hides when full', () => {
@@ -2780,6 +2808,470 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         hoveredSeason.strokedLargePondEllipses,
         `${season} must hide large pond-ellipse guidance outline`,
       ).toBe(0);
+    }
+  });
+});
+
+describe('pre-rendered contour glow cache and transform/opacity-only breathing', () => {
+  it('pre-renders silhouette contour glow once per sprite and animates breathing on the main canvas via transform and opacity with zero live drop-shadow filters', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const bgImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+    const plantSprites = createFakePlantSprites();
+    const shrubMemA: Memory = {
+      id: 'mem-glow-a',
+      gardenId: 'user-garden',
+      kind: 'photo',
+      titleEn: 'Rose Bush A',
+      titleCn: '玫瑰甲',
+      bodyEn: 'body',
+      bodyCn: '正文',
+      anchorId: 'bed-terrace',
+      plantSeed: 97, // phase = 0 -> sin=+1 at t=0.8s, sin=-1 at t=2.4s (period 3.2s)
+      plantedAt: new Date(referenceDate.getTime() - 60 * 86400_000).toISOString(),
+      waterings: [],
+    };
+    const shrubMemB: Memory = {
+      ...shrubMemA,
+      id: 'mem-glow-b',
+      anchorId: 'bed-sunlit',
+      plantSeed: 97,
+    };
+
+    interface OffscreenRecord {
+      canvas: unknown;
+      drawOps: Array<{ img: unknown; dx: number; dy: number; op: string; filter: string }>;
+      fillStyles: string[];
+    }
+
+    const offscreenRecords = new Map<unknown, OffscreenRecord>();
+    const prevDocument = globalThis.document;
+
+    try {
+      (globalThis as { document?: unknown }).document = {
+        createElement: () => {
+          const { ctx: oCtx } = createValidatingCanvasMock();
+          const rawO = oCtx as unknown as Record<string, unknown>;
+          let cw = 0;
+          let ch = 0;
+          const record: OffscreenRecord = { canvas: null, drawOps: [], fillStyles: [] };
+          rawO.filter = 'none';
+          rawO.globalCompositeOperation = 'source-over';
+          rawO.clearRect = () => undefined;
+          const oStack: Array<{ alpha: number; filter: string; op: string }> = [];
+          const origSave = rawO.save as () => void;
+          const origRestore = rawO.restore as () => void;
+          rawO.save = () => {
+            oStack.push({
+              alpha: Number(rawO.globalAlpha ?? 1),
+              filter: String(rawO.filter ?? 'none'),
+              op: String(rawO.globalCompositeOperation ?? 'source-over'),
+            });
+            origSave();
+          };
+          rawO.restore = () => {
+            const prev = oStack.pop();
+            if (prev) {
+              rawO.globalAlpha = prev.alpha;
+              rawO.filter = prev.filter;
+              rawO.globalCompositeOperation = prev.op;
+            }
+            origRestore();
+          };
+          const origFillRect = rawO.fillRect as (x: number, y: number, w: number, h: number) => void;
+          rawO.fillRect = (x: number, y: number, w: number, h: number) => {
+            if (typeof rawO.fillStyle === 'string') {
+              record.fillStyles.push(rawO.fillStyle);
+            }
+            origFillRect(x, y, w, h);
+          };
+          rawO.drawImage = (img: unknown, dx = 0, dy = 0) => {
+            record.drawOps.push({
+              img,
+              dx,
+              dy,
+              op: String(rawO.globalCompositeOperation ?? 'source-over'),
+              filter: String(rawO.filter ?? 'none'),
+            });
+          };
+          const canvas = {
+            get width() {
+              return cw;
+            },
+            set width(v: number) {
+              cw = v;
+            },
+            get height() {
+              return ch;
+            },
+            set height(v: number) {
+              ch = v;
+            },
+            getContext: () => oCtx,
+          };
+          record.canvas = canvas;
+          offscreenRecords.set(canvas, record);
+          return canvas;
+        },
+      };
+
+      function renderFrame(input: {
+        memories: readonly Memory[];
+        timeSec: number;
+        hoveredMemoryId?: string | null;
+        selectedMemoryId?: string | null;
+        reducedMotion?: boolean;
+      }) {
+        const { ctx, issues } = createValidatingCanvasMock();
+        const rawCtx = ctx as unknown as Record<string, unknown>;
+        const mainDraws: Array<{
+          img: unknown;
+          dx: number;
+          dy: number;
+          dw: number;
+          dh: number;
+          alpha: number;
+          scaleX: number;
+          scaleY: number;
+          filter: string;
+        }> = [];
+        let sx = 1;
+        let sy = 1;
+        const stack: Array<{ sx: number; sy: number; alpha: number; filter: string }> = [];
+
+        rawCtx.filter = 'none';
+        rawCtx.globalAlpha = 1;
+        rawCtx.createPattern = () => ({});
+        rawCtx.save = () => {
+          stack.push({
+            sx,
+            sy,
+            alpha: Number(rawCtx.globalAlpha ?? 1),
+            filter: String(rawCtx.filter ?? 'none'),
+          });
+        };
+        rawCtx.restore = () => {
+          const prev = stack.pop();
+          if (prev) {
+            sx = prev.sx;
+            sy = prev.sy;
+            rawCtx.globalAlpha = prev.alpha;
+            rawCtx.filter = prev.filter;
+          }
+        };
+        const origScale = rawCtx.scale as (x: number, y: number) => void;
+        rawCtx.scale = (x: number, y: number) => {
+          origScale(x, y);
+          sx *= x;
+          sy *= y;
+        };
+        rawCtx.drawImage = (img: unknown, dx = 0, dy = 0, dw = 0, dh = 0) => {
+          mainDraws.push({
+            img,
+            dx,
+            dy,
+            dw,
+            dh,
+            alpha: Number(rawCtx.globalAlpha ?? 1),
+            scaleX: sx,
+            scaleY: sy,
+            filter: String(rawCtx.filter ?? 'none'),
+          });
+        };
+
+        renderGardenScene(ctx, {
+          width: 1080,
+          height: 640,
+          season: 'spring',
+          dusk: false,
+          timeSec: input.timeSec,
+          referenceDate,
+          memories: input.memories,
+          selectedMemoryId: input.selectedMemoryId ?? null,
+          hoveredMemoryId: input.hoveredMemoryId ?? null,
+          hoveredAnchorId: null,
+          recentPlantedIds: new Map(),
+          recentWateredIds: new Map(),
+          nowMs: Math.round(input.timeSec * 1000),
+          reducedMotion: input.reducedMotion ?? false,
+          backgroundImages: { spring: bgImg },
+          plantSprites,
+        });
+
+        const offscreenDraws = mainDraws.filter((d) => offscreenRecords.has(d.img));
+        return { issues, mainDraws, offscreenDraws, finalFilter: String(rawCtx.filter ?? 'none') };
+      }
+
+      // Frame 1: two plants sharing the same shrub-mature sprite at breathing peak (t=0.8s)
+      const peakFrame = renderFrame({ memories: [shrubMemA, shrubMemB], timeSec: 0.8 });
+      expect(peakFrame.issues).toEqual([]);
+      expect(peakFrame.finalFilter).toBe('none');
+
+      // Zero live drop-shadow filters on the main canvas
+      const mainFiltersUsed = peakFrame.mainDraws.filter((d) => d.filter !== 'none');
+      expect(mainFiltersUsed, 'main canvas must not apply live drop-shadow filters per frame').toHaveLength(0);
+
+      // Each plant draws a pre-rendered glow layer + sprite layer (at least 2 offscreen blits per plant)
+      expect(peakFrame.offscreenDraws.length).toBeGreaterThanOrEqual(4);
+      const glowBlitA = peakFrame.offscreenDraws[0];
+      const glowBlitB = peakFrame.offscreenDraws[2];
+      // Both plants sharing shrub-mature reuse the exact same cached pre-rendered glow canvas
+      expect(glowBlitA.img).toBe(glowBlitB.img);
+
+      const canvasesAfterFrame1 = offscreenRecords.size;
+
+      // Frame 2: breathing trough (t=2.4s) reuses the cached glow canvas (zero new glow canvases created)
+      const troughFrame = renderFrame({ memories: [shrubMemA], timeSec: 2.4 });
+      expect(offscreenRecords.size).toBe(canvasesAfterFrame1);
+      expect(troughFrame.mainDraws.filter((d) => d.filter !== 'none')).toHaveLength(0);
+
+      const troughGlow = troughFrame.offscreenDraws[0];
+      expect(troughGlow.img).toBe(glowBlitA.img);
+      // Breathing animates via opacity & transform scale only
+      expect(glowBlitA.alpha).toBeGreaterThan(troughGlow.alpha + 0.08);
+      expect(glowBlitA.scaleX).toBeGreaterThan(troughGlow.scaleX);
+      expect(glowBlitA.scaleY).toBeGreaterThan(troughGlow.scaleY);
+
+      // prefers-reduced-motion freezes both opacity and scale across time
+      const reducedA = renderFrame({ memories: [shrubMemA], timeSec: 0.8, reducedMotion: true });
+      const reducedB = renderFrame({ memories: [shrubMemA], timeSec: 2.4, reducedMotion: true });
+      expect(reducedA.offscreenDraws[0].alpha).toBeCloseTo(reducedB.offscreenDraws[0].alpha, 5);
+      expect(reducedA.offscreenDraws[0].scaleX).toBeCloseTo(reducedB.offscreenDraws[0].scaleX, 5);
+
+      // Hover & selection strengthen glow opacity and scale over rest
+      const rest = renderFrame({ memories: [shrubMemA], timeSec: 0, reducedMotion: true });
+      const hovered = renderFrame({
+        memories: [shrubMemA],
+        timeSec: 0,
+        hoveredMemoryId: shrubMemA.id,
+        reducedMotion: true,
+      });
+      const selected = renderFrame({
+        memories: [shrubMemA],
+        timeSec: 0,
+        selectedMemoryId: shrubMemA.id,
+        reducedMotion: true,
+      });
+      expect(hovered.offscreenDraws[0].alpha).toBeGreaterThan(rest.offscreenDraws[0].alpha);
+      expect(hovered.offscreenDraws[0].scaleX).toBeGreaterThan(rest.offscreenDraws[0].scaleX);
+      expect(selected.offscreenDraws[0].alpha).toBeGreaterThan(hovered.offscreenDraws[0].alpha);
+      expect(selected.offscreenDraws[0].scaleX).toBeGreaterThanOrEqual(hovered.offscreenDraws[0].scaleX);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDocument;
+    }
+  });
+
+  it('caches seasonally filtered and winter-snow-dusted sprites per (sprite, season) and crossfades via opacity with zero per-frame filter re-runs', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const bgImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+    const plantSprites = createFakePlantSprites();
+    const treeA: Memory = {
+      id: 'mem-cache-tree-a',
+      gardenId: 'user-garden',
+      kind: 'milestone',
+      titleEn: 'Oak A',
+      titleCn: '橡树甲',
+      bodyEn: 'body',
+      bodyCn: '正文',
+      anchorId: 'grove-heart',
+      plantSeed: 101,
+      plantedAt: new Date(referenceDate.getTime() - 200 * 86400_000).toISOString(),
+      waterings: [],
+    };
+    const treeB: Memory = {
+      ...treeA,
+      id: 'mem-cache-tree-b',
+      anchorId: 'grove-west',
+      plantSeed: 202,
+    };
+
+    let offscreenFilterDraws = 0;
+    let offscreenCanvasResizes = 0;
+    let offscreenCreatedCount = 0;
+    const offscreenCanvases = new Set<unknown>();
+    const prevDocument = globalThis.document;
+
+    try {
+      (globalThis as { document?: unknown }).document = {
+        createElement: () => {
+          offscreenCreatedCount += 1;
+          const { ctx: oCtx } = createValidatingCanvasMock();
+          const rawO = oCtx as unknown as Record<string, unknown>;
+          let cw = 0;
+          let ch = 0;
+          let initialized = false;
+          rawO.filter = 'none';
+          rawO.globalCompositeOperation = 'source-over';
+          rawO.clearRect = () => undefined;
+          const oStack: Array<{ alpha: number; filter: string; op: string }> = [];
+          const origSave = rawO.save as () => void;
+          const origRestore = rawO.restore as () => void;
+          rawO.save = () => {
+            oStack.push({
+              alpha: Number(rawO.globalAlpha ?? 1),
+              filter: String(rawO.filter ?? 'none'),
+              op: String(rawO.globalCompositeOperation ?? 'source-over'),
+            });
+            origSave();
+          };
+          rawO.restore = () => {
+            const prev = oStack.pop();
+            if (prev) {
+              rawO.globalAlpha = prev.alpha;
+              rawO.filter = prev.filter;
+              rawO.globalCompositeOperation = prev.op;
+            }
+            origRestore();
+          };
+          rawO.drawImage = () => {
+            if (String(rawO.filter ?? 'none') !== 'none') {
+              offscreenFilterDraws += 1;
+            }
+          };
+          const canvas = {
+            get width() {
+              return cw;
+            },
+            set width(v: number) {
+              if (initialized && cw !== v) offscreenCanvasResizes += 1;
+              cw = v;
+              if (cw > 0 && ch > 0) initialized = true;
+            },
+            get height() {
+              return ch;
+            },
+            set height(v: number) {
+              if (initialized && ch !== v) offscreenCanvasResizes += 1;
+              ch = v;
+              if (cw > 0 && ch > 0) initialized = true;
+            },
+            getContext: () => oCtx,
+          };
+          offscreenCanvases.add(canvas);
+          return canvas;
+        },
+      };
+
+      function drawFrame(input: {
+        season: Season;
+        memories: readonly Memory[];
+        nowMs: number;
+        seasonTransition?: { fromSeason: Season; toSeason: Season; startMs: number; durationMs?: number };
+        reducedMotion?: boolean;
+      }) {
+        const { ctx, issues } = createValidatingCanvasMock();
+        const rawCtx = ctx as unknown as Record<string, unknown>;
+        const mainOffscreenDraws: Array<{ img: unknown; alpha: number; filter: string }> = [];
+        const stack: Array<{ alpha: number; filter: string }> = [];
+        rawCtx.filter = 'none';
+        rawCtx.globalAlpha = 1;
+        rawCtx.createPattern = () => ({});
+        rawCtx.save = () => {
+          stack.push({ alpha: Number(rawCtx.globalAlpha ?? 1), filter: String(rawCtx.filter ?? 'none') });
+        };
+        rawCtx.restore = () => {
+          const prev = stack.pop();
+          if (prev) {
+            rawCtx.globalAlpha = prev.alpha;
+            rawCtx.filter = prev.filter;
+          }
+        };
+        rawCtx.drawImage = (img: unknown) => {
+          if (offscreenCanvases.has(img)) {
+            mainOffscreenDraws.push({
+              img,
+              alpha: Number(rawCtx.globalAlpha ?? 1),
+              filter: String(rawCtx.filter ?? 'none'),
+            });
+          }
+        };
+
+        renderGardenScene(ctx, {
+          width: 1080,
+          height: 640,
+          season: input.season,
+          dusk: false,
+          timeSec: input.nowMs / 1000,
+          referenceDate,
+          memories: input.memories,
+          selectedMemoryId: null,
+          hoveredMemoryId: null,
+          hoveredAnchorId: null,
+          recentPlantedIds: new Map(),
+          recentWateredIds: new Map(),
+          nowMs: input.nowMs,
+          reducedMotion: input.reducedMotion ?? false,
+          backgroundImages: { spring: bgImg, summer: bgImg, autumn: bgImg, winter: bgImg },
+          seasonTransition: input.seasonTransition,
+          plantSprites,
+        });
+
+        return { issues, mainOffscreenDraws };
+      }
+
+      // Frame 1: two trees sharing tree-flourishing in winter -> bakes glow + winter sprite ONCE
+      const winterF1 = drawFrame({ season: 'winter', memories: [treeA, treeB], nowMs: 1000 });
+      expect(winterF1.issues).toEqual([]);
+      const filtersAfterWinter1 = offscreenFilterDraws;
+      const createdAfterWinter1 = offscreenCreatedCount;
+      const resizesAfterWinter1 = offscreenCanvasResizes;
+
+      // Frame 2: steady-state winter -> ZERO offscreen filter draws, ZERO new canvases, ZERO canvas resizes
+      const winterF2 = drawFrame({ season: 'winter', memories: [treeA, treeB], nowMs: 1016 });
+      expect(winterF2.issues).toEqual([]);
+      expect(offscreenFilterDraws, 'steady-state frame must not re-run seasonal/snow filters').toBe(
+        filtersAfterWinter1,
+      );
+      expect(offscreenCreatedCount).toBe(createdAfterWinter1);
+      expect(offscreenCanvasResizes, 'must not resize shared scratch canvases per plant/frame').toBe(
+        resizesAfterWinter1,
+      );
+
+      // Switch to autumn -> bakes autumn sprite once; switching back to winter hits cache (zero filter draws)
+      drawFrame({ season: 'autumn', memories: [treeA, treeB], nowMs: 2000 });
+      const filtersAfterAutumn = offscreenFilterDraws;
+      expect(filtersAfterAutumn).toBeGreaterThan(filtersAfterWinter1);
+
+      drawFrame({ season: 'winter', memories: [treeA, treeB], nowMs: 3000 });
+      expect(offscreenFilterDraws, 'returning to cached winter must incur zero filter draws').toBe(
+        filtersAfterAutumn,
+      );
+
+      // Active crossfade spring -> winter at two mid-transition timestamps:
+      // bakes spring once, then second transition frame runs ZERO filter draws and blends via opacity
+      const mid1 = drawFrame({
+        season: 'winter',
+        memories: [treeA],
+        nowMs: 4240,
+        seasonTransition: { fromSeason: 'spring', toSeason: 'winter', startMs: 4000, durationMs: 720 },
+      });
+      const filtersAfterMid1 = offscreenFilterDraws;
+      const mid2 = drawFrame({
+        season: 'winter',
+        memories: [treeA],
+        nowMs: 4480,
+        seasonTransition: { fromSeason: 'spring', toSeason: 'winter', startMs: 4000, durationMs: 720 },
+      });
+      expect(offscreenFilterDraws, 'subsequent crossfade frames must reuse cached seasonal sprites').toBe(
+        filtersAfterMid1,
+      );
+      expect(mid1.mainOffscreenDraws.every((d) => d.filter === 'none')).toBe(true);
+      expect(mid2.mainOffscreenDraws.every((d) => d.filter === 'none')).toBe(true);
+      // 1 glow blit + 2 seasonal sprite blits (fromSeason base + toSeason overlay with growing alpha)
+      expect(mid1.mainOffscreenDraws.length).toBe(3);
+      expect(mid2.mainOffscreenDraws.length).toBe(3);
+      expect(mid2.mainOffscreenDraws[2].alpha).toBeGreaterThan(mid1.mainOffscreenDraws[2].alpha);
+
+      // Reduced motion snaps straight to destination season (1 glow + 1 sprite blit)
+      const reducedSnap = drawFrame({
+        season: 'winter',
+        memories: [treeA],
+        nowMs: 4240,
+        seasonTransition: { fromSeason: 'spring', toSeason: 'winter', startMs: 4000, durationMs: 720 },
+        reducedMotion: true,
+      });
+      expect(reducedSnap.mainOffscreenDraws.length).toBe(2);
+    } finally {
+      (globalThis as { document?: unknown }).document = prevDocument;
     }
   });
 });

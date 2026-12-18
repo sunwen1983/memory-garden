@@ -15,6 +15,7 @@ import {
   isPlantSpriteReady,
   resolvePlantSprite,
   resolveSeasonalPlantSpriteTreatment,
+  type DrawablePlantSprite,
   type PlantSpriteImages,
   type PlantSpriteLayout,
   type SeasonalPlantSpriteTreatment,
@@ -24,6 +25,7 @@ import {
   isBackgroundImageReady,
   resolveSeasonCrossfade,
   type DrawableBackgroundImage,
+  type ResolvedSeasonCrossfade,
   type SeasonBackgroundImages,
   type SeasonTransitionState,
 } from './seasonBackgrounds';
@@ -142,6 +144,8 @@ interface PlantDrawContext {
   scale: number;
   kind: MemoryKind;
   stage: GrowthStage;
+  season: Season;
+  seasonCrossfade: ResolvedSeasonCrossfade;
   seed: number;
   timeSec: number;
   style: PlantWatercolorStyle;
@@ -5643,8 +5647,6 @@ function drawEmptyAnchor(
     ? 'rgba(252, 244, 220, 0.28)'
     : `rgba(255, 250, 236, ${(0.1 + pulse * 0.07).toFixed(3)})`;
   ctx.lineWidth = isHovered ? 1.6 : 1.05;
-  ctx.shadowColor = isHovered ? 'rgba(252, 236, 186, 0.55)' : 'rgba(252, 244, 224, 0.35)';
-  ctx.shadowBlur = isHovered ? 6 : 3;
   ctx.setLineDash(isHovered ? [] : [3, 3.5]);
   traceOrganicContour(ctx, x, y, r, r * 0.56, anchor.x * 900 + anchor.y * 500, 0.08, 12);
   ctx.fill();
@@ -5745,6 +5747,164 @@ function drawGlowRing(
 }
 
 const BREATHING_GLOW_PERIOD_SEC = 3.2;
+const MAX_GLOW_BAKE_DIM = 256;
+const MAX_SEASONAL_SPRITE_BAKE_DIM = 512;
+
+interface PlantContourGlowAnimation {
+  alpha: number;
+  scale: number;
+}
+
+interface CachedPlantContourGlow {
+  canvas: HTMLCanvasElement;
+  padRatioX: number;
+  padRatioY: number;
+}
+
+let plantSpriteCacheDocument: Document | null = null;
+let plantContourGlowCache = new WeakMap<object, Map<string, CachedPlantContourGlow>>();
+let plantSeasonalSpriteCache = new WeakMap<object, Map<string, HTMLCanvasElement>>();
+
+function syncPlantSpriteCacheDocument(): boolean {
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    return false;
+  }
+  if (plantSpriteCacheDocument !== document) {
+    plantSpriteCacheDocument = document;
+    plantContourGlowCache = new WeakMap<object, Map<string, CachedPlantContourGlow>>();
+    plantSeasonalSpriteCache = new WeakMap<object, Map<string, HTMLCanvasElement>>();
+  }
+  return true;
+}
+
+function computePlantContourGlowAnimation(plant: PlantDrawContext): PlantContourGlowAnimation {
+  const {
+    timeSec,
+    stage,
+    isHovered,
+    isSelected,
+    reducedMotion,
+    seed,
+    anniversary,
+    inPlantedSeason,
+  } = plant;
+  const phase = (seed % 97) * 0.13;
+  const breath = reducedMotion
+    ? 0
+    : Math.sin((timeSec * Math.PI * 2) / BREATHING_GLOW_PERIOD_SEC + phase);
+  const specialBoost = anniversary ? 1 : inPlantedSeason || stage === 4 ? 0.35 : 0;
+
+  const alphaBase = isSelected ? 0.94 : isHovered ? 0.8 : 0.56 + specialBoost * 0.08;
+  const alphaAmp = isHovered || isSelected ? 0.06 : 0.14;
+  const alpha = Math.max(0.36, Math.min(1, alphaBase + breath * alphaAmp));
+
+  const scaleBase = isSelected ? 1.032 : isHovered ? 1.018 : 1.004 + specialBoost * 0.004;
+  const scaleAmp = isHovered || isSelected ? 0.008 : 0.012;
+  const scale = scaleBase + breath * scaleAmp;
+
+  return { alpha, scale };
+}
+
+function getOrCreateCachedPlantContourGlow(
+  sprite: DrawablePlantSprite,
+  glowColor: string,
+): CachedPlantContourGlow | null {
+  if (!syncPlantSpriteCacheDocument()) {
+    return null;
+  }
+
+  let byColor = plantContourGlowCache.get(sprite as object);
+  const existing = byColor?.get(glowColor);
+  if (existing) return existing;
+
+  const srcW = Math.max(1, sprite.naturalWidth ?? sprite.width);
+  const srcH = Math.max(1, sprite.naturalHeight ?? sprite.height);
+  const scaleDown = Math.min(1, MAX_GLOW_BAKE_DIM / Math.max(srcW, srcH));
+  const bw = Math.max(4, Math.round(srcW * scaleDown));
+  const bh = Math.max(4, Math.round(srcH * scaleDown));
+  const maxDim = Math.max(bw, bh);
+  const pad = Math.max(12, Math.round(maxDim * 0.09));
+
+  const silCanvas = createOffscreenCanvas(bw, bh);
+  const sCtx = silCanvas?.getContext('2d');
+  if (!silCanvas || !sCtx) return null;
+
+  const glowCanvas = createOffscreenCanvas(bw + pad * 2, bh + pad * 2);
+  const gCtx = glowCanvas?.getContext('2d');
+  if (!glowCanvas || !gCtx) return null;
+
+  // 1. Build a warm-gold alpha silhouette once (zero filters)
+  sCtx.save();
+  sCtx.globalCompositeOperation = 'source-over';
+  sCtx.drawImage(sprite as CanvasImageSource, 0, 0, bw, bh);
+  sCtx.globalCompositeOperation = 'source-in';
+  sCtx.fillStyle = glowColor;
+  sCtx.fillRect(0, 0, bw, bh);
+  sCtx.restore();
+
+  // 2. Bake a tight soft rim + crisp cardinal/diagonal botanical silhouette contour once
+  const rimBlurPx = Math.max(3, Math.min(7, maxDim * 0.028));
+  const edgeBlurPx = Math.max(1, Math.min(2.2, maxDim * 0.008));
+  const offsetPx = Math.max(2, Math.min(4.8, maxDim * 0.017));
+  const diagPx = offsetPx * 0.72;
+
+  gCtx.save();
+  gCtx.filter = `blur(${rimBlurPx.toFixed(1)}px)`;
+  gCtx.globalAlpha = 0.62;
+  gCtx.drawImage(silCanvas, pad, pad, bw, bh);
+
+  gCtx.filter = `blur(${edgeBlurPx.toFixed(1)}px)`;
+  gCtx.globalAlpha = 0.92;
+  const offsets: ReadonlyArray<readonly [number, number]> = [
+    [offsetPx, 0],
+    [-offsetPx, 0],
+    [0, offsetPx],
+    [0, -offsetPx],
+    [diagPx, diagPx],
+    [-diagPx, diagPx],
+    [diagPx, -diagPx],
+    [-diagPx, -diagPx],
+  ];
+  for (const [ox, oy] of offsets) {
+    gCtx.drawImage(silCanvas, pad + ox, pad + oy, bw, bh);
+  }
+  gCtx.filter = 'none';
+  gCtx.restore();
+
+  const cached: CachedPlantContourGlow = {
+    canvas: glowCanvas,
+    padRatioX: pad / bw,
+    padRatioY: pad / bh,
+  };
+  if (!byColor) {
+    byColor = new Map<string, CachedPlantContourGlow>();
+    plantContourGlowCache.set(sprite as object, byColor);
+  }
+  byColor.set(glowColor, cached);
+  return cached;
+}
+
+function drawPreRenderedPlantContourGlow(
+  ctx: CanvasRenderingContext2D,
+  cachedGlow: CachedPlantContourGlow,
+  layout: PlantSpriteLayout,
+  anim: PlantContourGlowAnimation,
+): void {
+  const padX = layout.dw * cachedGlow.padRatioX;
+  const padY = layout.dh * cachedGlow.padRatioY;
+  ctx.save();
+  ctx.translate(0, -layout.dh * 0.5);
+  ctx.scale(anim.scale, anim.scale);
+  ctx.globalAlpha = anim.alpha;
+  ctx.drawImage(
+    cachedGlow.canvas,
+    -layout.dw * 0.5 - padX,
+    -layout.dh * 0.5 - padY,
+    layout.dw + padX * 2,
+    layout.dh + padY * 2,
+  );
+  ctx.restore();
+}
 
 function buildPlantContourGlowFilter(plant: PlantDrawContext): string {
   const {
@@ -5862,62 +6022,83 @@ function drawWateringFeedback(
   ctx.restore();
 }
 
-let plantScratchDocument: Document | null = null;
-let plantOverlayScratchCanvas: HTMLCanvasElement | null = null;
-let plantSnowScratchCanvas: HTMLCanvasElement | null = null;
-
-function prepareScratchCanvas(
-  existing: HTMLCanvasElement | null,
-  width: number,
-  height: number,
-): { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null {
-  if (typeof document === 'undefined') return null;
-  const canvas = existing ?? document.createElement('canvas');
-  const w = Math.max(2, Math.ceil(width));
-  const h = Math.max(2, Math.ceil(height));
-  if (canvas.width !== w) canvas.width = w;
-  if (canvas.height !== h) canvas.height = h;
-  const scratchCtx = canvas.getContext('2d');
-  if (!scratchCtx) return null;
-  scratchCtx.clearRect(0, 0, w, h);
-  return { canvas, ctx: scratchCtx };
-}
-
-function getPlantScratchCanvases(
-  width: number,
-  height: number,
-  needSnowCanvas: boolean,
-): {
-  overlay: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D };
-  snow: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null;
-} | null {
-  if (typeof document === 'undefined') return null;
-  if (plantScratchDocument !== document) {
-    plantScratchDocument = document;
-    plantOverlayScratchCanvas = null;
-    plantSnowScratchCanvas = null;
+function getOrCreateCachedSeasonalPlantSprite(
+  sprite: DrawablePlantSprite,
+  season: Season,
+  kind: MemoryKind,
+  stage: GrowthStage,
+): HTMLCanvasElement | null {
+  if (!syncPlantSpriteCacheDocument()) {
+    return null;
   }
-  const overlay = prepareScratchCanvas(plantOverlayScratchCanvas, width, height);
-  if (!overlay) return null;
-  plantOverlayScratchCanvas = overlay.canvas;
 
-  let snow: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
-  if (needSnowCanvas) {
-    snow = prepareScratchCanvas(plantSnowScratchCanvas, width, height);
-    if (snow) {
-      plantSnowScratchCanvas = snow.canvas;
+  const canopySlot = kind === 'voice' || stage === 0 ? 'low' : 'high';
+  const cacheKey = `${season}:${canopySlot}`;
+  let byKey = plantSeasonalSpriteCache.get(sprite as object);
+  const existing = byKey?.get(cacheKey);
+  if (existing) return existing;
+
+  const srcW = Math.max(1, sprite.naturalWidth ?? sprite.width);
+  const srcH = Math.max(1, sprite.naturalHeight ?? sprite.height);
+  const scaleDown = Math.min(1, MAX_SEASONAL_SPRITE_BAKE_DIM / Math.max(srcW, srcH));
+  const bw = Math.max(4, Math.round(srcW * scaleDown));
+  const bh = Math.max(4, Math.round(srcH * scaleDown));
+
+  const canvas = createOffscreenCanvas(bw, bh);
+  const sCtx = canvas?.getContext('2d');
+  if (!canvas || !sCtx) return null;
+
+  const treatment = resolveSeasonalPlantSpriteTreatment(season);
+  const snowAlpha = treatment.overlay.snowAlpha;
+  let snowScratch: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null = null;
+  if (snowAlpha > 0.02) {
+    const snowCanvas = createOffscreenCanvas(bw, bh);
+    const snowCtx = snowCanvas?.getContext('2d');
+    if (snowCanvas && snowCtx) {
+      snowScratch = { canvas: snowCanvas, ctx: snowCtx };
     }
   }
-  return { overlay, snow };
+
+  // Bake seasonal CSS filter + sprite-alpha-masked (source-atop) subtle tint & top-edge snow dusting ONCE
+  sCtx.save();
+  sCtx.filter = treatment.cssFilter;
+  sCtx.drawImage(sprite as CanvasImageSource, 0, 0, bw, bh);
+  sCtx.filter = 'none';
+  sCtx.globalCompositeOperation = 'source-atop';
+
+  sCtx.save();
+  sCtx.translate(bw * 0.5, bh);
+  drawPlantSeasonalTintWash(sCtx, kind, stage, treatment, bw, bh);
+  sCtx.restore();
+
+  if (snowAlpha > 0.02) {
+    drawPlantTopEdgeSnowDusting(
+      sCtx,
+      sprite as CanvasImageSource,
+      bw,
+      bh,
+      snowAlpha,
+      snowScratch,
+    );
+  }
+  sCtx.restore();
+
+  if (!byKey) {
+    byKey = new Map<string, HTMLCanvasElement>();
+    plantSeasonalSpriteCache.set(sprite as object, byKey);
+  }
+  byKey.set(cacheKey, canvas);
+  return canvas;
 }
 
 function drawPlantSeasonalTintWash(
   ctx: CanvasRenderingContext2D,
-  plant: PlantDrawContext,
-  layout: PlantSpriteLayout,
+  kind: MemoryKind,
+  stage: GrowthStage,
+  treatment: SeasonalPlantSpriteTreatment,
+  dw: number,
+  dh: number,
 ): void {
-  const { stage, kind, seasonalTreatment: treatment } = plant;
-  const { dw, dh } = layout;
   const { overlay } = treatment;
   if (overlay.tintAlpha <= 0.01) return;
 
@@ -5944,12 +6125,12 @@ function drawPlantSeasonalTintWash(
 function drawPlantTopEdgeSnowDusting(
   targetCtx: CanvasRenderingContext2D,
   sprite: CanvasImageSource,
-  layout: PlantSpriteLayout,
+  dw: number,
+  dh: number,
   snowAlpha: number,
   snowScratch: { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D } | null,
 ): void {
   if (snowAlpha <= 0.02) return;
-  const { dw, dh } = layout;
 
   if (snowScratch) {
     const { canvas: snowCanvas, ctx: snowCtx } = snowScratch;
@@ -6006,7 +6187,21 @@ function drawPlantTopEdgeSnowDusting(
 }
 
 function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
-  const { ctx, x, y, scale, kind, stage, style, sway, reducedMotion, plantSprites, seasonalTreatment } = plant;
+  const {
+    ctx,
+    x,
+    y,
+    scale,
+    kind,
+    stage,
+    season,
+    seasonCrossfade,
+    style,
+    sway,
+    reducedMotion,
+    plantSprites,
+    seasonalTreatment,
+  } = plant;
   const resolved = resolvePlantSprite(kind, stage);
   const sprite = plantSprites?.[resolved.key];
   const layout = computePlantSpriteLayout({
@@ -6021,47 +6216,54 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
   const spriteBottomY = layout.dy + layout.dh;
   drawGroundShadow(ctx, x, layout.shadowY, layout.shadowRx, layout.shadowRy, style.groundShadowTint);
 
-  const contourGlowFilter = buildPlantContourGlowFilter(plant);
-  const combinedSpriteFilter = `${seasonalTreatment.cssFilter} ${contourGlowFilter}`;
   const snowAlpha = seasonalTreatment.overlay.snowAlpha;
 
   if (isPlantSpriteReady(sprite) && typeof ctx.drawImage === 'function') {
-    const scratches = getPlantScratchCanvases(layout.dw, layout.dh, snowAlpha > 0.02);
-    if (scratches) {
-      // Composite seasonal CSS filter + sprite-alpha-masked (source-atop) subtle tint & top-edge snow dusting
-      const { canvas: scratchCanvas, ctx: sCtx } = scratches.overlay;
-      sCtx.save();
-      sCtx.filter = seasonalTreatment.cssFilter;
-      sCtx.drawImage(sprite as CanvasImageSource, 0, 0, layout.dw, layout.dh);
-      sCtx.filter = 'none';
-      sCtx.globalCompositeOperation = 'source-atop';
+    const cachedGlow = getOrCreateCachedPlantContourGlow(sprite, style.halo.glowColor);
+    const isCrossfading =
+      seasonCrossfade.isActive &&
+      seasonCrossfade.overlaySeason !== null &&
+      seasonCrossfade.overlayAlpha > 0.001;
+    const baseCachedSprite = getOrCreateCachedSeasonalPlantSprite(
+      sprite,
+      isCrossfading ? seasonCrossfade.baseSeason : season,
+      kind,
+      stage,
+    );
+    const overlayCachedSprite =
+      isCrossfading && seasonCrossfade.overlaySeason
+        ? getOrCreateCachedSeasonalPlantSprite(sprite, seasonCrossfade.overlaySeason, kind, stage)
+        : null;
 
-      sCtx.save();
-      sCtx.translate(layout.dw * 0.5, layout.dh);
-      drawPlantSeasonalTintWash(sCtx, plant, layout);
-      sCtx.restore();
-
-      if (snowAlpha > 0.02) {
-        drawPlantTopEdgeSnowDusting(
-          sCtx,
-          sprite as CanvasImageSource,
-          layout,
-          snowAlpha,
-          scratches.snow,
-        );
-      }
-      sCtx.restore();
-
+    if (baseCachedSprite) {
       ctx.save();
       ctx.translate(x, spriteBottomY);
       if (!reducedMotion) {
         ctx.rotate(sway * 0.016);
       }
-      ctx.filter = contourGlowFilter;
-      ctx.drawImage(scratchCanvas, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
+      if (cachedGlow) {
+        drawPreRenderedPlantContourGlow(
+          ctx,
+          cachedGlow,
+          layout,
+          computePlantContourGlowAnimation(plant),
+        );
+        ctx.filter = 'none';
+      } else {
+        ctx.filter = buildPlantContourGlowFilter(plant);
+      }
+      ctx.drawImage(baseCachedSprite, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
+      if (isCrossfading && overlayCachedSprite) {
+        ctx.save();
+        ctx.globalAlpha = seasonCrossfade.overlayAlpha;
+        ctx.drawImage(overlayCachedSprite, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
+        ctx.restore();
+      }
       ctx.filter = 'none';
       ctx.restore();
     } else {
+      const contourGlowFilter = buildPlantContourGlowFilter(plant);
+      const combinedSpriteFilter = `${seasonalTreatment.cssFilter} ${contourGlowFilter}`;
       ctx.save();
       ctx.translate(x, spriteBottomY);
       if (!reducedMotion) {
@@ -6070,16 +6272,23 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
       ctx.filter = combinedSpriteFilter;
       ctx.drawImage(sprite as CanvasImageSource, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
       ctx.filter = 'none';
-      drawPlantSeasonalTintWash(ctx, plant, layout);
+      drawPlantSeasonalTintWash(ctx, kind, stage, seasonalTreatment, layout.dw, layout.dh);
       if (snowAlpha > 0.02) {
-        drawPlantTopEdgeSnowDusting(ctx, sprite as CanvasImageSource, layout, snowAlpha, null);
+        drawPlantTopEdgeSnowDusting(
+          ctx,
+          sprite as CanvasImageSource,
+          layout.dw,
+          layout.dh,
+          snowAlpha,
+          null,
+        );
       }
       ctx.restore();
     }
   } else {
     // Subtle translucent foliage wash placeholder while the sprite image finishes preloading
     ctx.save();
-    ctx.filter = contourGlowFilter;
+    ctx.filter = buildPlantContourGlowFilter(plant);
     ctx.fillStyle = style.foliageMid;
     ctx.globalAlpha = style.washAlpha * 0.7;
     ctx.shadowColor = hexToRgba(style.foliageMid, 0.25);
@@ -7432,6 +7641,11 @@ export function renderGardenScene(
   depthItems.sort((a, b) => a.y - b.y);
 
   const heroMultiplier = metrics.isPortrait ? 1.55 : PLANT_RENDER_SCALE;
+  const activeTransition: SeasonTransitionState =
+    seasonTransition && seasonTransition.toSeason === season
+      ? seasonTransition
+      : { fromSeason: season, toSeason: season, startMs: nowMs };
+  const seasonCrossfade = resolveSeasonCrossfade(activeTransition, nowMs, reducedMotion);
   const seasonalSpriteTreatment = resolveSeasonalPlantSpriteTreatment(
     season,
     seasonTransition,
@@ -7452,10 +7666,10 @@ export function renderGardenScene(
     const stage = growthStage(memory.plantedAt, memory.waterings.length, referenceDate);
     const anniversary = isAnniversaryBloom(memory, referenceDate);
 
-    // Planting sprout pop-in animation (0.7s ease-out)
+    // Planting sprout pop-in animation (0.7s ease-out; snaps immediately under reducedMotion)
     const animStart = recentPlantedIds.get(memory.id);
     let sproutScale = 1;
-    if (animStart !== undefined) {
+    if (animStart !== undefined && !reducedMotion) {
       const t = Math.min(1, Math.max(0, (nowMs - animStart) / 700));
       sproutScale = 0.25 + 0.75 * (1 - Math.pow(1 - t, 3));
     }
@@ -7473,6 +7687,8 @@ export function renderGardenScene(
       scale: plantScale,
       kind: memory.kind,
       stage,
+      season,
+      seasonCrossfade,
       seed: memory.plantSeed,
       timeSec,
       style: plantStyle,
