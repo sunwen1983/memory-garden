@@ -113,7 +113,7 @@ describe('plantSprites mapping & reachability', () => {
       { kind: 'voice', stage: 3, key: 'grass-flourishing', width: 324, height: 512 },
       { kind: 'milestone', stage: 1, key: 'tree-young', width: 213, height: 295 },
       { kind: 'milestone', stage: 2, key: 'tree-mature', width: 349, height: 368 },
-      { kind: 'milestone', stage: 3, key: 'tree-flourishing', width: 512, height: 496 },
+      { kind: 'milestone', stage: 3, key: 'tree-flourishing', width: 640, height: 373 },
       { kind: 'note', stage: 1, key: 'herb-young', width: 163, height: 197 },
       { kind: 'note', stage: 2, key: 'herb-mature', width: 337, height: 324 },
       { kind: 'note', stage: 3, key: 'herb-flourishing', width: 445, height: 483 },
@@ -218,9 +218,11 @@ describe('computePlantSpriteLayout', () => {
     const heightAtUnitScale = (kind: MemoryKind, stage: GrowthStage): number =>
       computePlantSpriteLayout({ kind, stage, anchorX: 400, anchorY: 400, scale: 1 }).dh;
 
-    // Grove-heart evergreen milestone tree on a 1600x920 landscape stays below the grove skyline (~15% height)
-    const groveAnchorY = 0.46 * 920;
-    const groveScale = 0.74 * Math.min(1600 / 1080, 920 / 640) * 1.95;
+    // Grounded grove-heart evergreen milestone tree (y=0.525, depthScale=0.78) on a 1600x920 landscape
+    // reads grand while staying below the grove skyline (~18% height), sinks roots ~8-12% into the grass,
+    // and seats its foreshortened ground shadow directly under/around the sunk roots
+    const groveAnchorY = 0.525 * 920;
+    const groveScale = 0.78 * Math.min(1600 / 1080, 920 / 640) * 1.95;
     const evergreenTree = computePlantSpriteLayout({
       kind: 'milestone',
       stage: 4,
@@ -228,15 +230,73 @@ describe('computePlantSpriteLayout', () => {
       anchorY: groveAnchorY,
       scale: groveScale,
     });
-    expect(evergreenTree.dh).toBeGreaterThanOrEqual(215);
+    expect(evergreenTree.dh).toBeGreaterThanOrEqual(290);
     expect(evergreenTree.dy).toBeGreaterThan(920 * 0.18);
+    const treeBottomY = evergreenTree.dy + evergreenTree.dh;
+    const treeSinkRatio = (treeBottomY - groveAnchorY) / evergreenTree.dh;
+    expect(treeSinkRatio).toBeGreaterThanOrEqual(0.08);
+    expect(treeSinkRatio).toBeLessThanOrEqual(0.12);
+    // Ground shadow sits directly on the sunk roots (between anchorY and sprite bottom) and stays tightly foreshortened
+    expect(evergreenTree.shadowY).toBeGreaterThan(groveAnchorY);
+    expect(evergreenTree.shadowY).toBeLessThan(treeBottomY);
+    expect(treeBottomY - evergreenTree.shadowY).toBeLessThanOrEqual(evergreenTree.dh * 0.06);
+    expect(evergreenTree.shadowRx).toBeGreaterThan(evergreenTree.dw * 0.3);
+    expect(evergreenTree.shadowRx).toBeLessThanOrEqual(evergreenTree.dw * 0.4);
+    expect(evergreenTree.shadowRy).toBeLessThanOrEqual(evergreenTree.dh * 0.09);
+    expect(evergreenTree.shadowRx).toBeGreaterThan(evergreenTree.shadowRy * 3);
+
+    // Every tree stage (1..4) sinks ~8-12% into ground; milestone stage 0 (sprout) and all non-tree plants stay unsunk
+    for (const stage of [1, 2, 3, 4] as const) {
+      const treeLayout = computePlantSpriteLayout({
+        kind: 'milestone',
+        stage,
+        anchorX: 400,
+        anchorY: 400,
+        scale: 1.5,
+      });
+      const sinkRatio = (treeLayout.dy + treeLayout.dh - 400) / treeLayout.dh;
+      expect(sinkRatio, `milestone stage ${stage} should sink 8-12%`).toBeGreaterThanOrEqual(0.08);
+      expect(sinkRatio, `milestone stage ${stage} should sink 8-12%`).toBeLessThanOrEqual(0.12);
+      expect(treeLayout.shadowY, `milestone stage ${stage} shadowY should sit on sunk roots`).toBeGreaterThan(400);
+      expect(treeLayout.shadowY, `milestone stage ${stage} shadowY should stay above bottom root tip`).toBeLessThan(
+        treeLayout.dy + treeLayout.dh,
+      );
+    }
+    const milestoneSprout = computePlantSpriteLayout({
+      kind: 'milestone',
+      stage: 0,
+      anchorX: 400,
+      anchorY: 400,
+      scale: 1.5,
+    });
+    expect(milestoneSprout.dy + milestoneSprout.dh).toBeCloseTo(400, 5);
+    expect(milestoneSprout.shadowY).toBeLessThanOrEqual(400);
+
+    for (const kind of ['photo', 'voice', 'note'] as const) {
+      for (const stage of ALL_STAGES) {
+        const otherLayout = computePlantSpriteLayout({
+          kind,
+          stage,
+          anchorX: 400,
+          anchorY: 400,
+          scale: 1.5,
+        });
+        expect(
+          otherLayout.dy + otherLayout.dh,
+          `${kind} stage ${stage} must not sink below anchorY`,
+        ).toBeCloseTo(400, 5);
+        expect(otherLayout.shadowY, `${kind} stage ${stage} shadowY should stay tucked at anchorY`).toBeLessThanOrEqual(
+          400,
+        );
+      }
+    }
 
     // Enlarged spec-target heights at unit scale across milestone growth stages and flourishing categories
     expect(heightAtUnitScale('milestone', 0)).toBeCloseTo(30, 5);
     expect(heightAtUnitScale('milestone', 1)).toBeCloseTo(56, 5);
     expect(heightAtUnitScale('milestone', 2)).toBeCloseTo(76, 5);
-    expect(heightAtUnitScale('milestone', 3)).toBeCloseTo(94, 5);
-    expect(heightAtUnitScale('milestone', 4)).toBeCloseTo(110.92, 5);
+    expect(heightAtUnitScale('milestone', 3)).toBeCloseTo(118, 5);
+    expect(heightAtUnitScale('milestone', 4)).toBeCloseTo(139.24, 5);
 
     expect(heightAtUnitScale('photo', 0)).toBeCloseTo(28, 5);
     expect(heightAtUnitScale('photo', 3)).toBeCloseTo(62, 5);

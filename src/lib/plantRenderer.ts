@@ -537,7 +537,7 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     blossomPalette: ['#dab8be', '#dfd0a4', '#aca5c2', '#dcc4b0', '#d0b6c4'],
     snowWash: '#f4eee2',
     snowShadow: '#9ea8c4',
-    groundShadowTint: 'rgba(104, 96, 62, 0.20)',
+    groundShadowTint: 'rgba(72, 68, 42, 0.32)',
     halo: {
       glowColor: '#f6ce72',
       ringColor: '#f0c25e',
@@ -565,7 +565,7 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     blossomPalette: ['#d49c96', '#d9be88', '#9d9ec2', '#d7ab8c', '#96b1c2'],
     snowWash: '#f2ece1',
     snowShadow: '#95a3bf',
-    groundShadowTint: 'rgba(72, 82, 46, 0.22)',
+    groundShadowTint: 'rgba(46, 58, 32, 0.34)',
     halo: {
       glowColor: '#f6ce72',
       ringColor: '#f0c25e',
@@ -593,7 +593,7 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     blossomPalette: ['#c98a58', '#d0b07a', '#a3848e', '#c18468', '#dcd0b8'],
     snowWash: '#f2ebe0',
     snowShadow: '#9aa2b8',
-    groundShadowTint: 'rgba(92, 66, 36, 0.22)',
+    groundShadowTint: 'rgba(68, 46, 26, 0.34)',
     halo: {
       glowColor: '#f6ca6e',
       ringColor: '#efc05c',
@@ -621,7 +621,7 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     blossomPalette: ['#e0d9dc', '#bcc0d4', '#c8b6b1', '#a7adc5', '#e7dfd6'],
     snowWash: '#f1edf0',
     snowShadow: '#9197b5',
-    groundShadowTint: 'rgba(90, 94, 122, 0.22)',
+    groundShadowTint: 'rgba(62, 70, 98, 0.32)',
     halo: {
       glowColor: '#f8d278',
       ringColor: '#f2c564',
@@ -641,7 +641,7 @@ const DUSK_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     dabAlpha: 0.48,
     edgeBlurPx: 6.5,
     pencilStrokeAlpha: 0.28,
-    groundShadowTint: 'rgba(38, 42, 60, 0.24)',
+    groundShadowTint: 'rgba(28, 32, 48, 0.36)',
     halo: {
       ...DAY_PLANT_WATERCOLOR_STYLES.spring.halo,
       restAlpha: 0.34,
@@ -656,7 +656,7 @@ const DUSK_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     dabAlpha: 0.49,
     edgeBlurPx: 6.2,
     pencilStrokeAlpha: 0.28,
-    groundShadowTint: 'rgba(32, 38, 54, 0.25)',
+    groundShadowTint: 'rgba(24, 30, 44, 0.36)',
     halo: {
       ...DAY_PLANT_WATERCOLOR_STYLES.summer.halo,
       restAlpha: 0.34,
@@ -671,7 +671,7 @@ const DUSK_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     dabAlpha: 0.48,
     edgeBlurPx: 6.5,
     pencilStrokeAlpha: 0.28,
-    groundShadowTint: 'rgba(44, 34, 48, 0.25)',
+    groundShadowTint: 'rgba(34, 24, 38, 0.36)',
     halo: {
       ...DAY_PLANT_WATERCOLOR_STYLES.autumn.halo,
       restAlpha: 0.36,
@@ -686,7 +686,7 @@ const DUSK_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     dabAlpha: 0.45,
     edgeBlurPx: 7.0,
     pencilStrokeAlpha: 0.26,
-    groundShadowTint: 'rgba(38, 44, 68, 0.26)',
+    groundShadowTint: 'rgba(28, 34, 56, 0.36)',
     halo: {
       ...DAY_PLANT_WATERCOLOR_STYLES.winter.halo,
       restAlpha: 0.36,
@@ -1076,7 +1076,7 @@ function buildGardenDecorationLayout(): GardenDecorationLayout {
   // Precompute static interlocking planted beds once so drawPlantedBed never runs RNG per frame
   const bedConfigs = [
     { cx: 0.21, cy: 0.62, rx: 0.17, ry: 0.085, rot: -0.06, seed: 4101 },
-    { cx: 0.415, cy: 0.555, rx: 0.115, ry: 0.055, rot: -0.05, seed: 4153 },
+    { cx: 0.375, cy: 0.58, rx: 0.115, ry: 0.055, rot: 0.3, seed: 4153 },
     { cx: 0.575, cy: 0.655, rx: 0.12, ry: 0.064, rot: 0.06, seed: 4207 },
     { cx: 0.83, cy: 0.615, rx: 0.138, ry: 0.064, rot: 0.06, seed: 4319 },
     { cx: 0.495, cy: 0.855, rx: 0.135, ry: 0.068, rot: -0.04, seed: 4409 },
@@ -1258,8 +1258,8 @@ function buildGardenDecorationLayout(): GardenDecorationLayout {
     { kind: 'bush', x: 0.945, y: 0.515, scale: 0.88, variant: 0, bloomOffsets: makeBushBlooms(8204) },
     { kind: 'lantern', ...EAST_LANTERN_PROP, variant: 1 },
     { kind: 'rockCluster', x: 0.065, y: 0.535, scale: 0.82, variant: 1 },
-    { kind: 'bench', x: 0.715, y: 0.555, scale: 0.92, variant: 0 },
-    { kind: 'bush', x: 0.675, y: 0.575, scale: 0.86, variant: 1, bloomOffsets: makeBushBlooms(8205) },
+    { kind: 'bench', x: 0.715, y: 0.455, scale: 0.92, variant: 0 },
+    { kind: 'bush', x: 0.615, y: 0.455, scale: 0.86, variant: 1, bloomOffsets: makeBushBlooms(8205) },
     { kind: 'wateringCan', x: 0.05, y: 0.83, scale: 0.92, variant: 0 },
     { kind: 'signpost', x: 0.365, y: 0.705, scale: 0.88, variant: 0 },
     { kind: 'bush', x: 0.97, y: 0.85, scale: 0.94, variant: 2, bloomOffsets: makeBushBlooms(8206) },
@@ -5479,7 +5479,7 @@ function drawDynamicPondDetails(
 export const MIN_EMPTY_ANCHOR_HIT_RADIUS = 22;
 
 const PLANTABLE_HORIZON_FACTOR = 0.99;
-const GROVE_RIDGE_BOUNDS = { minX: 0.24, maxX: 0.78, maxY: 0.525 } as const;
+const GROVE_RIDGE_BOUNDS = { minX: 0.24, maxX: 0.78, maxY: 0.575 } as const;
 const PLANTABLE_HIGHLIGHT_PERIOD_SEC = 2.8;
 
 function traceRectPath(
@@ -5500,6 +5500,7 @@ function drawPlantableGreenHighlight(
   ctx: CanvasRenderingContext2D,
   metrics: SceneMetrics,
   section: GardenSection,
+  season: Season,
   occupiedAnchorIds: ReadonlySet<string>,
   dusk: boolean,
   timeSec: number,
@@ -5586,7 +5587,7 @@ function drawPlantableGreenHighlight(
   }
   ctx.stroke();
 
-  if (hasEmptyEveryday) {
+  if (hasEmptyEveryday && season !== 'autumn' && season !== 'winter') {
     ctx.beginPath();
     ctx.ellipse(pond.cx, pond.cy, pond.rx + 1.5, pond.ry + 1.5, pond.rotation, 0, Math.PI * 2);
     ctx.stroke();
@@ -5676,22 +5677,22 @@ function drawGroundShadow(
   y: number,
   rx: number,
   ry: number,
-  shadowColor = 'rgba(64, 72, 58, 0.20)',
+  shadowColor = 'rgba(56, 60, 44, 0.32)',
 ): void {
   const safeRx = Math.max(4, rx);
   const safeRy = Math.max(2, ry);
   const seed = Math.round(Math.abs(x * 13 + y * 7));
-  const baseAlpha = Math.max(0.12, Math.min(0.36, extractColorAlpha(shadowColor, 0.2)));
-  const poolOuterR = safeRx * 1.24;
+  const baseAlpha = Math.max(0.18, Math.min(0.4, extractColorAlpha(shadowColor, 0.32)));
+  const poolOuterR = safeRx * 1.28;
 
   ctx.save();
   // 1. Soft elliptically-scaled radial watercolor wash pool fading smoothly to alpha 0 all 360° around
   ctx.save();
-  ctx.translate(x, y + 2);
+  ctx.translate(x, y);
   ctx.scale(1, safeRy / safeRx);
   const poolGrad = ctx.createRadialGradient(0, 0, Math.max(1, safeRx * 0.08), 0, 0, poolOuterR);
-  poolGrad.addColorStop(0, withRgbaAlpha(shadowColor, baseAlpha * 0.95));
-  poolGrad.addColorStop(0.55, withRgbaAlpha(shadowColor, baseAlpha * 0.5));
+  poolGrad.addColorStop(0, withRgbaAlpha(shadowColor, baseAlpha * 0.96));
+  poolGrad.addColorStop(0.52, withRgbaAlpha(shadowColor, baseAlpha * 0.56));
   poolGrad.addColorStop(1, withRgbaAlpha(shadowColor, 0));
   ctx.fillStyle = poolGrad;
   traceOrganicContour(ctx, 0, 0, poolOuterR, poolOuterR, seed + 5, 0.12, 12);
@@ -5702,22 +5703,23 @@ function drawGroundShadow(
   ctx.fillStyle = shadowColor;
   ctx.shadowColor = shadowColor;
   ctx.shadowBlur = Math.max(5, Math.min(13, safeRx * 0.34));
-  ctx.globalAlpha = 0.36;
+  ctx.globalAlpha = 0.56;
   traceOrganicContour(
     ctx,
-    x + safeRx * 0.07,
-    y + 2.2,
+    x + safeRx * 0.06,
+    y + safeRy * 0.08,
     safeRx * 0.92,
-    safeRy * 0.92,
+    safeRy * 0.9,
     seed + 11,
     0.15,
     10,
   );
   ctx.fill();
 
-  // 3. Soft contact anchor directly under the stem/trunk roots
-  ctx.globalAlpha = 0.28;
-  traceOrganicContour(ctx, x, y + 1.4, safeRx * 0.56, safeRy * 0.54, seed, 0.1, 10);
+  // 3. Soft root-contact anchor directly under the stem/trunk base
+  ctx.fillStyle = withRgbaAlpha(shadowColor, Math.min(0.52, baseAlpha * 1.38));
+  ctx.globalAlpha = 0.68;
+  traceOrganicContour(ctx, x, y, safeRx * 0.56, safeRy * 0.52, seed, 0.1, 10);
   ctx.fill();
   ctx.restore();
 }
@@ -5765,38 +5767,41 @@ function buildPlantContourGlowFilter(plant: PlantDrawContext): string {
   const sizeScale = Math.max(0.45, Math.min(1.45, scale * 0.52));
   const specialBoost = anniversary ? 1 : inPlantedSeason || stage === 4 ? 0.35 : 0;
 
-  // Tight warm-gold contour highlight + soft breathing outer bloom following the sprite alpha shape
-  const innerBlurBase = isSelected ? 6.5 : isHovered ? 5.0 : 3.0 + specialBoost * 0.8;
-  const outerBlurBase = isSelected ? 21.0 : isHovered ? 15.5 : 9.5 + specialBoost * 2.5;
-  const innerBlur = Math.max(1.2, innerBlurBase * sizeScale * (1 + breath * 0.16));
-  const outerBlur = Math.max(3.5, outerBlurBase * sizeScale * (1 + breath * 0.2));
+  // Subtle warm-gold contour highlight + gentle breathing outer rim following the sprite alpha shape
+  const innerBlurBase = isSelected ? 3.8 : isHovered ? 2.8 : 1.5 + specialBoost * 0.4;
+  const outerBlurBase = isSelected ? 12.0 : isHovered ? 8.5 : 4.8 + specialBoost * 1.2;
+  const innerBlur = Math.max(1.0, innerBlurBase * sizeScale * (1 + breath * 0.16));
+  const outerBlur = Math.max(2.5, outerBlurBase * sizeScale * (1 + breath * 0.22));
 
   const innerAlphaBase = isSelected
-    ? Math.min(1, halo.hoverAlpha + 0.38)
+    ? Math.min(0.6, halo.hoverAlpha * 0.94)
     : isHovered
-      ? Math.min(0.96, halo.hoverAlpha + 0.3)
-      : Math.min(0.84, halo.restAlpha + 0.36 + specialBoost * 0.1);
+      ? Math.min(0.48, halo.hoverAlpha * 0.72)
+      : Math.min(0.3, halo.restAlpha * 0.74 + specialBoost * 0.05);
   const outerAlphaBase = isSelected
-    ? Math.min(0.96, halo.hoverAlpha + 0.32)
+    ? Math.min(0.42, halo.hoverAlpha * 0.64)
     : isHovered
-      ? Math.min(0.88, halo.hoverAlpha + 0.18)
-      : Math.min(0.68, halo.restAlpha + 0.2 + specialBoost * 0.12);
+      ? Math.min(0.32, halo.hoverAlpha * 0.46)
+      : Math.min(0.2, halo.restAlpha * 0.44 + specialBoost * 0.04);
 
   const innerAlpha = Math.max(
-    0.34,
-    Math.min(1, innerAlphaBase + breath * (isHovered || isSelected ? 0.06 : 0.14)),
+    0.14,
+    Math.min(0.64, innerAlphaBase + breath * (isHovered || isSelected ? 0.04 : 0.055)),
   );
   const outerAlpha = Math.max(
-    0.22,
-    Math.min(0.96, outerAlphaBase + breath * (isHovered || isSelected ? 0.08 : 0.12)),
+    0.08,
+    Math.min(0.46, outerAlphaBase + breath * (isHovered || isSelected ? 0.04 : 0.04)),
   );
 
   const innerColor = hexToRgba(halo.glowColor, innerAlpha);
   const outerColor = hexToRgba(halo.glowColor, outerAlpha);
 
   if (isHovered || isSelected) {
-    const bloomBlur = Math.max(8, (isSelected ? 30 : 23) * sizeScale * (1 + breath * 0.15));
-    const bloomAlpha = Math.min(0.88, (isSelected ? halo.hoverAlpha + 0.12 : halo.hoverAlpha - 0.04) + breath * 0.06);
+    const bloomBlur = Math.max(6, (isSelected ? 16.5 : 12.5) * sizeScale * (1 + breath * 0.14));
+    const bloomAlpha = Math.min(
+      0.34,
+      (isSelected ? halo.hoverAlpha * 0.44 : halo.hoverAlpha * 0.28) + breath * 0.03,
+    );
     const bloomColor = hexToRgba(halo.groundLightColor, bloomAlpha);
     return `drop-shadow(0px 0px ${innerBlur.toFixed(2)}px ${innerColor}) drop-shadow(0px 0px ${outerBlur.toFixed(2)}px ${outerColor}) drop-shadow(0px 0px ${bloomBlur.toFixed(2)}px ${bloomColor})`;
   }
@@ -6038,7 +6043,8 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
     sprite,
   });
 
-  drawGroundShadow(ctx, x, y, layout.shadowRx, layout.shadowRy, style.groundShadowTint);
+  const spriteBottomY = layout.dy + layout.dh;
+  drawGroundShadow(ctx, x, layout.shadowY, layout.shadowRx, layout.shadowRy, style.groundShadowTint);
 
   const contourGlowFilter = buildPlantContourGlowFilter(plant);
   const combinedSpriteFilter = `${seasonalTreatment.cssFilter} ${contourGlowFilter}`;
@@ -6058,7 +6064,7 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
       sCtx.restore();
 
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(x, spriteBottomY);
       if (!reducedMotion) {
         ctx.rotate(sway * 0.016);
       }
@@ -6068,7 +6074,7 @@ function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
       ctx.restore();
     } else {
       ctx.save();
-      ctx.translate(x, y);
+      ctx.translate(x, spriteBottomY);
       if (!reducedMotion) {
         ctx.rotate(sway * 0.016);
       }
@@ -7391,6 +7397,7 @@ export function renderGardenScene(
       ctx,
       metrics,
       section,
+      season,
       occupiedAnchorIds,
       dusk,
       timeSec,

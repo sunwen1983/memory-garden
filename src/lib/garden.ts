@@ -95,23 +95,23 @@ export function isInsidePond(
  * - pond (bottom-right water's edge): reflective notes & swaying reeds
  */
 export const GARDEN_ANCHORS: readonly PlantAnchor[] = [
-  // Grove (upper-mid horizon ridge — milestone trees, clear of the left cottage)
-  { id: 'grove-west', section: 'west', x: 0.42, y: 0.47, depthScale: 0.72, zone: 'grove', labelEn: 'West Grove Ridge', labelCn: '西林坡' },
-  { id: 'grove-heart', section: 'west', x: 0.54, y: 0.46, depthScale: 0.74, zone: 'grove', labelEn: 'Heart of the Grove', labelCn: '林间高地' },
-  { id: 'grove-east', section: 'west', x: 0.74, y: 0.47, depthScale: 0.72, zone: 'grove', labelEn: 'East Grove Clearing', labelCn: '东林空地' },
-  { id: 'grove-bend', section: 'west', x: 0.64, y: 0.50, depthScale: 0.8, zone: 'grove', labelEn: 'Grove Entrance', labelCn: '林径入口' },
+  // Grove (upper-mid ground ridge — milestone trees rooted into ground across all 4 seasons, clear of the left cottage)
+  { id: 'grove-west', section: 'west', x: 0.43, y: 0.53, depthScale: 0.76, zone: 'grove', labelEn: 'West Grove Ridge', labelCn: '西林坡' },
+  { id: 'grove-heart', section: 'west', x: 0.54, y: 0.525, depthScale: 0.78, zone: 'grove', labelEn: 'Heart of the Grove', labelCn: '林间高地' },
+  { id: 'grove-east', section: 'west', x: 0.75, y: 0.54, depthScale: 0.78, zone: 'grove', labelEn: 'East Grove Clearing', labelCn: '东林空地' },
+  { id: 'grove-bend', section: 'west', x: 0.64, y: 0.55, depthScale: 0.82, zone: 'grove', labelEn: 'Grove Entrance', labelCn: '林径入口' },
 
   // Midground Beds (sunlit garden terraces & flower borders)
   { id: 'bed-sunlit', section: 'west', x: 0.09, y: 0.72, depthScale: 0.92, zone: 'bed', labelEn: 'Sunlit West Bed', labelCn: '西向阳花床' },
   { id: 'bed-terrace', section: 'west', x: 0.31, y: 0.65, depthScale: 0.94, zone: 'bed', labelEn: 'Terrace Border', labelCn: '梯田花境' },
-  { id: 'bed-meadow', section: 'west', x: 0.42, y: 0.58, depthScale: 0.86, zone: 'bed', labelEn: 'Midground Meadow', labelCn: '中景草甸' },
+  { id: 'bed-meadow', section: 'west', x: 0.41, y: 0.63, depthScale: 0.88, zone: 'bed', labelEn: 'Midground Meadow', labelCn: '中景草甸' },
   { id: 'bed-herb', section: 'west', x: 0.60, y: 0.65, depthScale: 0.98, zone: 'bed', labelEn: 'Herb Terrace', labelCn: '香草台地' },
 
   // Winding Stone Path (bottom-left curving toward grove)
   { id: 'path-gate', section: 'west', x: 0.17, y: 0.87, depthScale: 1.14, zone: 'path', labelEn: 'Garden Gate Stones', labelCn: '园门石阶' },
   { id: 'path-bend', section: 'west', x: 0.26, y: 0.76, depthScale: 1.06, zone: 'path', labelEn: 'First Path Bend', labelCn: '小径初弯' },
   { id: 'path-lantern', section: 'west', x: 0.42, y: 0.76, depthScale: 1.04, zone: 'path', labelEn: 'Stone Lantern Edge', labelCn: '石灯路畔' },
-  { id: 'path-rise', section: 'west', x: 0.51, y: 0.55, depthScale: 0.84, zone: 'path', labelEn: 'Upper Path Rise', labelCn: '高处石径' },
+  { id: 'path-rise', section: 'west', x: 0.51, y: 0.62, depthScale: 0.88, zone: 'path', labelEn: 'Upper Path Rise', labelCn: '高处石径' },
 
   // Pond Edge (bottom-right quiet water — all anchors sit on the dry bank across all 4 seasons)
   { id: 'pond-reeds', section: 'west', x: 0.58, y: 0.75, depthScale: 1.02, zone: 'pond', labelEn: 'Pond Reed Bank', labelCn: '池畔芦苇岸' },
@@ -125,23 +125,23 @@ export const GARDEN_ANCHORS: readonly PlantAnchor[] = [
  * right-side cottage clear for x < 0.61 or y > 0.61, quiet pond along bottom-left bank).
  */
 export const EAST_GARDEN_ANCHORS: readonly PlantAnchor[] = [
-  // Grove (upper-mid horizon ridge — milestone trees, clear of the mirrored right cottage)
-  { id: 'east-grove-arbor', section: 'east', x: 0.57, y: 0.47, depthScale: 0.72, zone: 'grove', labelEn: 'Arbor Ridge', labelCn: '东门林坡' },
-  { id: 'east-grove-cedar', section: 'east', x: 0.45, y: 0.46, depthScale: 0.74, zone: 'grove', labelEn: 'Cedar Crest', labelCn: '雪松高地' },
-  { id: 'east-grove-glade', section: 'east', x: 0.35, y: 0.50, depthScale: 0.80, zone: 'grove', labelEn: 'Morning Glade', labelCn: '晨光林间' },
-  { id: 'east-grove-crest', section: 'east', x: 0.25, y: 0.47, depthScale: 0.72, zone: 'grove', labelEn: 'Far Orchard Rise', labelCn: '远果林坡' },
+  // Grove (upper-mid ground ridge — milestone trees rooted into ground across all 4 seasons, clear of the mirrored right cottage)
+  { id: 'east-grove-arbor', section: 'east', x: 0.57, y: 0.53, depthScale: 0.76, zone: 'grove', labelEn: 'Arbor Ridge', labelCn: '东门林坡' },
+  { id: 'east-grove-cedar', section: 'east', x: 0.46, y: 0.525, depthScale: 0.78, zone: 'grove', labelEn: 'Cedar Crest', labelCn: '雪松高地' },
+  { id: 'east-grove-glade', section: 'east', x: 0.36, y: 0.55, depthScale: 0.82, zone: 'grove', labelEn: 'Morning Glade', labelCn: '晨光林间' },
+  { id: 'east-grove-crest', section: 'east', x: 0.25, y: 0.54, depthScale: 0.78, zone: 'grove', labelEn: 'Far Orchard Rise', labelCn: '远果林坡' },
 
   // Midground Beds (sunlit morning terraces & flower borders)
   { id: 'east-bed-sunrise', section: 'east', x: 0.90, y: 0.72, depthScale: 0.92, zone: 'bed', labelEn: 'Sunrise Flower Bed', labelCn: '朝阳花床' },
   { id: 'east-bed-peony', section: 'east', x: 0.70, y: 0.66, depthScale: 0.94, zone: 'bed', labelEn: 'Peony Terrace', labelCn: '芍药花台' },
-  { id: 'east-bed-clover', section: 'east', x: 0.57, y: 0.59, depthScale: 0.86, zone: 'bed', labelEn: 'Clover Meadow', labelCn: '苜蓿草坪' },
+  { id: 'east-bed-clover', section: 'east', x: 0.59, y: 0.63, depthScale: 0.88, zone: 'bed', labelEn: 'Clover Meadow', labelCn: '苜蓿草坪' },
   { id: 'east-bed-sage', section: 'east', x: 0.40, y: 0.65, depthScale: 0.98, zone: 'bed', labelEn: 'Sage & Thyme Border', labelCn: '鼠尾草花境' },
 
   // Winding Stone Path (bottom-right curving toward the eastern grove)
   { id: 'east-path-arch', section: 'east', x: 0.83, y: 0.87, depthScale: 1.14, zone: 'path', labelEn: 'Eastern Arch Stones', labelCn: '东门石阶' },
   { id: 'east-path-turn', section: 'east', x: 0.73, y: 0.77, depthScale: 1.06, zone: 'path', labelEn: 'Willow Path Turn', labelCn: '柳径转角' },
   { id: 'east-path-bench', section: 'east', x: 0.58, y: 0.76, depthScale: 1.04, zone: 'path', labelEn: 'Quiet Bench Edge', labelCn: '静椅路畔' },
-  { id: 'east-path-knoll', section: 'east', x: 0.48, y: 0.55, depthScale: 0.84, zone: 'path', labelEn: 'Upper Knoll Path', labelCn: '高坡石径' },
+  { id: 'east-path-knoll', section: 'east', x: 0.49, y: 0.62, depthScale: 0.88, zone: 'path', labelEn: 'Upper Knoll Path', labelCn: '高坡石径' },
 
   // Pond Edge (bottom-left quiet water — all anchors sit on the dry bank across all 4 seasons)
   { id: 'east-pond-lotus', section: 'east', x: 0.42, y: 0.75, depthScale: 1.02, zone: 'pond', labelEn: 'Lotus Reed Bank', labelCn: '荷苇水岸' },

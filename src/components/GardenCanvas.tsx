@@ -320,7 +320,7 @@ export function GardenCanvas({
 
   useEffect(() => {
     clearHoverState();
-  }, [section]);
+  }, [section, season]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;

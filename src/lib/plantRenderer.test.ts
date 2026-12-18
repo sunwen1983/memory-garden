@@ -1475,17 +1475,22 @@ describe('softened watercolor plant rendering', () => {
       expect(rest.crownCircularHalos, `${mem.id} must not draw circular crown aura discs`).toHaveLength(0);
       expect(rest.contourShadows.length, `${mem.id} should apply drop-shadow contour glow`).toBeGreaterThanOrEqual(1);
       expect(rest.contourShadows.every((s) => isWarmGoldColor(s.color))).toBe(true);
-      expect(rest.maxBlurPx).toBeGreaterThanOrEqual(4);
-      expect(rest.maxAlpha).toBeGreaterThanOrEqual(0.35);
+      // Toned-down subtle warm breathing rim (never a bright light blob)
+      expect(rest.maxBlurPx).toBeGreaterThanOrEqual(2.5);
+      expect(rest.maxBlurPx).toBeLessThanOrEqual(8.5);
+      expect(rest.maxAlpha).toBeGreaterThanOrEqual(0.14);
+      expect(rest.maxAlpha).toBeLessThanOrEqual(0.36);
 
-      // Hover strengthens contour glow blur & opacity without adding circular rings
+      // Hover strengthens contour glow blur & opacity without adding circular rings or blowing out into a light blob
       const hovered = capturePlantRender(mem, true);
       expect(hovered.issues).toEqual([]);
       expect(hovered.finalFilter).toBe('none');
       expect(hovered.circularHaloRings).toHaveLength(0);
       expect(hovered.crownCircularHalos).toHaveLength(0);
       expect(hovered.maxBlurPx).toBeGreaterThan(rest.maxBlurPx + 2);
+      expect(hovered.maxBlurPx).toBeLessThanOrEqual(16);
       expect(hovered.maxAlpha).toBeGreaterThan(rest.maxAlpha);
+      expect(hovered.maxAlpha).toBeLessThanOrEqual(0.56);
     }
 
     // Dusk + reducedMotion renders cleanly with warm gold contour glow and no circular rings
@@ -1532,11 +1537,15 @@ describe('softened watercolor plant rendering', () => {
         const anchor = GARDEN_ANCHORS.find((a) => a.id === mem.anchorId)!;
         const pt = metrics.projectPoint(anchor.x, anchor.y);
 
-        // Ground shadow uses elliptical radial scaling (scaleY < scaleX) so the wash pool fades to 0 on all sides
+        // Ground shadow uses elliptical radial scaling (scaleY < scaleX) tucked directly at the sprite root contact
+        // Milestone trees sink roots below pt.y so their shadow follows the sunk roots; other plants stay anchored at pt.y
+        const minShadowY = mem.kind === 'milestone' ? pt.y + 5 : pt.y - 10;
+        const maxShadowY = mem.kind === 'milestone' ? pt.y + 24 : pt.y + 0.5;
         const shadowWashPools = rec.radials.filter((g) => {
           if (
-            Math.abs(g.worldX - pt.x) > 14 ||
-            Math.abs(g.worldY - pt.y) > 14 ||
+            Math.abs(g.worldX - pt.x) > 10 ||
+            g.worldY > maxShadowY ||
+            g.worldY < minShadowY ||
             g.scaleY >= g.scaleX * 0.65 ||
             g.stops.length < 2
           ) {
@@ -1546,12 +1555,12 @@ describe('softened watercolor plant rendering', () => {
           const outer = parseRgbaColor(g.stops[g.stops.length - 1].color);
           if (!inner || !outer) return false;
           const innerLum = 0.2126 * inner.r + 0.7152 * inner.g + 0.0722 * inner.b;
-          return innerLum < 140 && inner.a > 0.08 && inner.a <= 0.42 && outer.a === 0;
+          return innerLum < 120 && inner.a >= 0.26 && inner.a <= 0.42 && outer.a === 0;
         });
 
         expect(
           shadowWashPools.length,
-          `${season} ${mem.kind} should cast a soft elliptically-scaled radial watercolor wash pool shadow`,
+          `${season} ${mem.kind} should cast a grounding elliptical radial watercolor wash pool shadow right at its base`,
         ).toBeGreaterThanOrEqual(1);
       }
     }
@@ -1841,7 +1850,7 @@ function createFakePlantSprites(): PlantSpriteImages {
     'grass-flourishing': [324, 512],
     'tree-young': [213, 295],
     'tree-mature': [349, 368],
-    'tree-flourishing': [512, 496],
+    'tree-flourishing': [640, 373],
     'herb-young': [163, 197],
     'herb-mature': [337, 324],
     'herb-flourishing': [445, 483],
@@ -1901,6 +1910,7 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         filter: string;
       }> = [];
       const ellipseCalls: Array<{ x: number; y: number; rx: number; ry: number }> = [];
+      const shadowRadials: Array<{ worldX: number; worldY: number; scaleX: number; scaleY: number }> = [];
 
       let tx = 0;
       let ty = 0;
@@ -1944,6 +1954,26 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         ellipseCalls.push({ x: tx + x * sx, y: ty + y * sy, rx, ry });
         origEllipse(x, y, rx, ry, rot, sa, ea);
       };
+      const origCreateRadialGradient = rawCtx.createRadialGradient as (
+        x0: number,
+        y0: number,
+        r0: number,
+        x1: number,
+        y1: number,
+        r1: number,
+      ) => { addColorStop: (offset: number, color: string) => void };
+      rawCtx.createRadialGradient = (x0: number, y0: number, r0: number, x1: number, y1: number, r1: number) => {
+        const grad = origCreateRadialGradient(x0, y0, r0, x1, y1, r1);
+        if (Math.abs(sy) < Math.abs(sx) * 0.65) {
+          shadowRadials.push({
+            worldX: tx + x0 * sx,
+            worldY: ty + y0 * sy,
+            scaleX: Math.abs(sx),
+            scaleY: Math.abs(sy),
+          });
+        }
+        return grad;
+      };
       rawCtx.drawImage = (img: unknown, dx: number, dy: number, dw: number, dh: number) => {
         if (spriteImages.has(img)) {
           spriteDraws.push({
@@ -1976,7 +2006,14 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         plantSprites,
       });
 
-      return { issues, hitBoxes, spriteDraws, ellipseCalls, finalFilter: String(rawCtx.filter ?? 'none') };
+      return {
+        issues,
+        hitBoxes,
+        spriteDraws,
+        ellipseCalls,
+        shadowRadials,
+        finalFilter: String(rawCtx.filter ?? 'none'),
+      };
     }
 
     // 1. All 4 kinds x 5 stages draw the exact mapped sprite bottom-center at anchor, with stage 4 larger than stage 3
@@ -2017,9 +2054,24 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         const expectedKey = resolvePlantSprite(spec.kind, stage as 0 | 1 | 2 | 3 | 4).key;
         const draw = res.spriteDraws[0];
         expect(draw.img).toBe(plantSprites[expectedKey]);
-        // Bottom-center anchored strictly at projected anchor point
+        // Horizontally centered on anchor; tree sprites (stages 1..4) sink ~8-12% into the ground with shadow touching sunk roots,
+        // while milestone sprouts (stage 0) and all non-tree plants remain strictly anchored at pt.y
         expect(draw.worldDx + draw.dw / 2).toBeCloseTo(pt.x, 3);
-        expect(draw.worldDy + draw.dh).toBeCloseTo(pt.y, 3);
+        const drawnBottomY = draw.worldDy + draw.dh;
+        const plantShadow = res.shadowRadials.find((s) => Math.abs(s.worldX - pt.x) <= 2);
+        expect(plantShadow, `${spec.kind} stage ${stage} should draw elliptical ground shadow`).toBeDefined();
+        if (spec.kind === 'milestone' && stage >= 1) {
+          const sinkRatio = (drawnBottomY - pt.y) / draw.dh;
+          expect(sinkRatio, `milestone stage ${stage} should sink 8-12% into grass`).toBeGreaterThanOrEqual(0.08);
+          expect(sinkRatio, `milestone stage ${stage} should sink 8-12% into grass`).toBeLessThanOrEqual(0.12);
+          // Shadow pool sits directly under/around the sunk roots (between anchor and lowest root tip), never detached below
+          expect(plantShadow!.worldY).toBeGreaterThan(pt.y);
+          expect(plantShadow!.worldY).toBeLessThan(drawnBottomY);
+          expect(drawnBottomY - plantShadow!.worldY).toBeLessThanOrEqual(draw.dh * 0.06);
+        } else {
+          expect(drawnBottomY, `${spec.kind} stage ${stage} must not sink below anchor`).toBeCloseTo(pt.y, 3);
+          expect(plantShadow!.worldY).toBeLessThanOrEqual(pt.y + 0.5);
+        }
         expect(parseGlowMetrics(draw.filter).count).toBeGreaterThanOrEqual(2);
         heights.push(draw.dh);
       }
@@ -2049,6 +2101,7 @@ describe('sprite plant rendering and silhouette contour glow', () => {
     const troughGlow = parseGlowMetrics(breathTrough.spriteDraws[0].filter);
     expect(peakGlow.maxBlurPx).toBeGreaterThan(troughGlow.maxBlurPx * 1.15);
     expect(peakGlow.maxAlpha).toBeGreaterThan(troughGlow.maxAlpha + 0.05);
+    expect(peakGlow.maxAlpha).toBeLessThanOrEqual(0.36);
 
     // prefers-reduced-motion disables pulse completely across time
     const reducedA = recordScene({ memories: [shrubMem], timeSec: 0.8, reducedMotion: true });
@@ -2076,6 +2129,7 @@ describe('sprite plant rendering and silhouette contour glow', () => {
     expect(hoverGlow.maxAlpha).toBeGreaterThan(restGlow.maxAlpha);
     expect(selectGlow.maxBlurPx).toBeGreaterThan(hoverGlow.maxBlurPx);
     expect(selectGlow.maxAlpha).toBeGreaterThanOrEqual(hoverGlow.maxAlpha);
+    expect(selectGlow.maxAlpha).toBeLessThanOrEqual(0.68);
 
     // 3. Watering ripples and anniversary bloom remain intact with sprite rendering
     const anniversaryTree = createDemoSeedMemories(referenceDate).find(
@@ -2318,12 +2372,14 @@ describe('sprite plant rendering and silhouette contour glow', () => {
     const metrics = getSceneMetrics(1080, 640);
 
     function captureGroundHighlight(input: {
+      season?: Season;
       hoveredPlantableGround: boolean;
       hoveredGroundPoint?: { x: number; y: number } | null;
       timeSec: number;
       reducedMotion?: boolean;
       memories?: readonly Memory[];
     }) {
+      const season = input.season ?? 'spring';
       const { ctx, issues } = createValidatingCanvasMock();
       const rawCtx = ctx as unknown as Record<string, unknown>;
       const evenOddClips: Array<{
@@ -2335,6 +2391,8 @@ describe('sprite plant rendering and silhouette contour glow', () => {
       let pathMinY = Infinity;
       let pathMaxY = -Infinity;
       let pathHasPondEllipse = false;
+      let pathHasLargePondOutlineEllipse = false;
+      let strokedLargePondEllipses = 0;
       let insideEvenOddHighlight = false;
       const clipStack: boolean[] = [];
 
@@ -2347,6 +2405,7 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         pathMinY = Infinity;
         pathMaxY = -Infinity;
         pathHasPondEllipse = false;
+        pathHasLargePondOutlineEllipse = false;
         origBeginPath();
       };
       const origMoveTo = rawCtx.moveTo as (x: number, y: number) => void;
@@ -2374,7 +2433,15 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         if (Math.abs(x - metrics.pond.cx) < 2 && Math.abs(y - metrics.pond.cy) < 2 && Math.abs(rx - metrics.pond.rx) < 2) {
           pathHasPondEllipse = true;
         }
+        if (Math.abs(x - metrics.pond.cx) < 3 && Math.abs(y - metrics.pond.cy) < 3 && rx >= metrics.pond.rx) {
+          pathHasLargePondOutlineEllipse = true;
+        }
         origEllipse(x, y, rx, ry, rot, sa, ea);
+      };
+      rawCtx.stroke = () => {
+        if (pathHasLargePondOutlineEllipse) {
+          strokedLargePondEllipses += 1;
+        }
       };
       rawCtx.clip = (rule?: string) => {
         if (rule === 'evenodd') {
@@ -2406,7 +2473,7 @@ describe('sprite plant rendering and silhouette contour glow', () => {
       renderGardenScene(ctx, {
         width: 1080,
         height: 640,
-        season: 'spring',
+        season,
         dusk: false,
         timeSec: input.timeSec,
         referenceDate,
@@ -2420,12 +2487,13 @@ describe('sprite plant rendering and silhouette contour glow', () => {
         recentWateredIds: new Map(),
         nowMs: Math.round(input.timeSec * 1000),
         reducedMotion: input.reducedMotion ?? false,
-        backgroundImages: { spring: bgImg },
+        backgroundImages: { [season]: bgImg },
       });
 
       return {
         issues,
         evenOddClips,
+        strokedLargePondEllipses,
         maxHighlightAlpha: linearGradAlphaPeaks.length > 0 ? Math.max(...linearGradAlphaPeaks) : 0,
       };
     }
@@ -2508,5 +2576,35 @@ describe('sprite plant rendering and silhouette contour glow', () => {
     expect(groveOnly.issues).toEqual([]);
     expect(groveOnly.evenOddClips).toHaveLength(1);
     expect(groveOnly.evenOddClips[0].hasPondCutout).toBe(false);
+
+    // Idle across all 4 seasons draws zero plantable highlight clips and zero pond-ellipse strokes
+    for (const season of ALL_SEASONS) {
+      const idleSeason = captureGroundHighlight({ season, hoveredPlantableGround: false, timeSec: 0.7 });
+      expect(idleSeason.issues).toEqual([]);
+      expect(idleSeason.evenOddClips, `${season} idle should not draw plantable highlight`).toHaveLength(0);
+      expect(idleSeason.strokedLargePondEllipses, `${season} idle must never stroke large ellipse`).toBe(0);
+    }
+
+    // Spring & summer retain the pond-shoreline guidance outline on hover; autumn & winter hide it
+    expect(
+      captureGroundHighlight({ season: 'spring', hoveredPlantableGround: true, timeSec: 0.7 }).strokedLargePondEllipses,
+    ).toBe(1);
+    expect(
+      captureGroundHighlight({ season: 'summer', hoveredPlantableGround: true, timeSec: 0.7 }).strokedLargePondEllipses,
+    ).toBe(1);
+    for (const season of ['autumn', 'winter'] as const) {
+      const hoveredSeason = captureGroundHighlight({
+        season,
+        hoveredPlantableGround: true,
+        hoveredGroundPoint: { x: 320, y: 420 },
+        timeSec: 0.7,
+      });
+      expect(hoveredSeason.issues).toEqual([]);
+      expect(hoveredSeason.evenOddClips, `${season} hover still clips plantable wash`).toHaveLength(1);
+      expect(
+        hoveredSeason.strokedLargePondEllipses,
+        `${season} must hide large pond-ellipse guidance outline`,
+      ).toBe(0);
+    }
   });
 });

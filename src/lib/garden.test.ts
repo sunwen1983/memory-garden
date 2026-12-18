@@ -261,6 +261,21 @@ describe('GARDEN_ANCHORS and anchorsForKind', () => {
       }
     }
   });
+
+  it('roots all West and East back/grove anchors onto the visible ground ridge (y >= 0.52) so trees never float in air', () => {
+    const allGroveAnchors = ALL_GARDEN_ANCHORS.filter((anchor) => anchor.zone === 'grove');
+    expect(allGroveAnchors).toHaveLength(8);
+    for (const anchor of allGroveAnchors) {
+      expect(
+        anchor.y,
+        `grove anchor ${anchor.id} (y=${anchor.y}) floats above the visible ground ridge`,
+      ).toBeGreaterThanOrEqual(0.52);
+      expect(
+        anchor.y,
+        `grove anchor ${anchor.id} (y=${anchor.y}) should remain on the upper grove ridge`,
+      ).toBeLessThanOrEqual(0.57);
+    }
+  });
 });
 
 describe('East Garden expansion anchors and section helpers', () => {

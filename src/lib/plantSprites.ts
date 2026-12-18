@@ -30,8 +30,34 @@ const KIND_TO_CATEGORY: Readonly<Record<MemoryKind, PlantSpriteCategory>> = {
 
 const STAGE_FOUR_SCALE_MULTIPLIER = 1.18;
 
+interface PlantGroundingProfile {
+  /** Downward sprite sink as a fraction of rendered height so tree roots overlap grass. */
+  rootSinkRatio: number;
+  shadowRxRatio: number;
+  shadowRyFromRxRatio: number;
+  shadowRyMaxHeightRatio: number;
+  /** Upward shadow center offset from sprite bottom (fraction of dh), or null to use capped default tuck. */
+  shadowContactOffsetRatio: number | null;
+}
+
+const TREE_GROUNDING_PROFILE: Readonly<PlantGroundingProfile> = {
+  rootSinkRatio: 0.11,
+  shadowRxRatio: 0.34,
+  shadowRyFromRxRatio: 0.22,
+  shadowRyMaxHeightRatio: 0.08,
+  shadowContactOffsetRatio: 0.045,
+};
+
+const DEFAULT_GROUNDING_PROFILE: Readonly<PlantGroundingProfile> = {
+  rootSinkRatio: 0,
+  shadowRxRatio: 0.44,
+  shadowRyFromRxRatio: 0.34,
+  shadowRyMaxHeightRatio: 0.18,
+  shadowContactOffsetRatio: null,
+};
+
 const BASE_HEIGHT_BY_CATEGORY: Readonly<Record<PlantSpriteCategory, readonly number[]>> = {
-  tree: [30, 56, 76, 94, 94],
+  tree: [30, 56, 76, 118, 118],
   shrub: [28, 39, 50, 62, 62],
   grass: [28, 40, 52, 64, 64],
   herb: [28, 35, 44, 54, 54],
@@ -47,7 +73,7 @@ const FALLBACK_ASPECT_BY_KEY: Readonly<Record<PlantSpriteKey, number>> = {
   'grass-flourishing': 324 / 512,
   'tree-young': 213 / 295,
   'tree-mature': 349 / 368,
-  'tree-flourishing': 512 / 496,
+  'tree-flourishing': 640 / 373,
   'herb-young': 163 / 197,
   'herb-mature': 337 / 324,
   'herb-flourishing': 445 / 483,
@@ -81,6 +107,7 @@ export interface PlantSpriteLayout {
   radius: number;
   hitRx: number;
   hitRy: number;
+  shadowY: number;
   shadowRx: number;
   shadowRy: number;
   haloRx: number;
@@ -130,15 +157,27 @@ export function computePlantSpriteLayout(input: {
     spriteW > 0 && spriteH > 0 ? spriteW / spriteH : FALLBACK_ASPECT_BY_KEY[resolved.key];
   const dw = dh * aspect;
 
+  const isTreeSprite = resolved.category === 'tree' && resolved.key !== 'sprout';
+  const grounding = isTreeSprite ? TREE_GROUNDING_PROFILE : DEFAULT_GROUNDING_PROFILE;
+  const rootSinkY = dh * grounding.rootSinkRatio;
+
   const dx = anchorX - dw * 0.5;
-  const dy = anchorY - dh;
+  const dy = anchorY + rootSinkY - dh;
+  const spriteBottomY = dy + dh;
   const centerX = anchorX;
-  const centerY = anchorY - dh * 0.5;
-  const hitRx = Math.max(20, dw * 0.42);
+  const centerY = dy + dh * 0.5;
+  const hitRx = Math.max(20, Math.min(dw * 0.42, dh * 0.48));
   const hitRy = Math.max(24, dh * 0.46);
   const radius = Math.max(24, Math.min(dw, dh) * 0.46);
-  const shadowRx = Math.max(dw * 0.44, 14 * safeScale);
-  const shadowRy = Math.max(shadowRx * 0.34, 4.8 * safeScale);
+  const shadowRx = Math.max(dw * grounding.shadowRxRatio, 14 * safeScale);
+  const shadowRy = Math.max(
+    Math.min(shadowRx * grounding.shadowRyFromRxRatio, dh * grounding.shadowRyMaxHeightRatio),
+    4.8 * safeScale,
+  );
+  const shadowY =
+    grounding.shadowContactOffsetRatio !== null
+      ? spriteBottomY - dh * grounding.shadowContactOffsetRatio
+      : anchorY - Math.min(6, dh * 0.03);
   const haloRx = Math.max(dw * 0.58, 15 * safeScale);
   const haloRy = Math.max(dh * 0.56, 17 * safeScale);
 
@@ -153,6 +192,7 @@ export function computePlantSpriteLayout(input: {
     radius,
     hitRx,
     hitRy,
+    shadowY,
     shadowRx,
     shadowRy,
     haloRx,

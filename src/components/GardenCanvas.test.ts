@@ -343,7 +343,7 @@ describe('sprite-rendered plant click reachability across GardenCanvas seam', ()
       'grass-flourishing': [226, 512],
       'tree-young': [293, 512],
       'tree-mature': [263, 512],
-      'tree-flourishing': [354, 512],
+      'tree-flourishing': [640, 373],
       'herb-young': [429, 512],
       'herb-mature': [390, 512],
       'herb-flourishing': [344, 512],
