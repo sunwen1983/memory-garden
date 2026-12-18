@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Season } from '../types';
+import type { Memory, Season } from '../types';
 import { EAST_GARDEN_ANCHORS, EAST_POND_GEOMETRY, GARDEN_ANCHORS, isInsidePond } from './garden';
 import {
   buildBrokenCanopyPlan,
@@ -1043,6 +1043,7 @@ describe('softened watercolor plant rendering', () => {
         style.evergreen,
         style.herbLeaf,
         style.trunkColor,
+        style.pencilHatchColor,
         ...style.blossomPalette,
       ]) {
         expect(hex).toMatch(/^#[0-9a-f]{6}$/i);
@@ -1051,7 +1052,43 @@ describe('softened watercolor plant rendering', () => {
           `${season} plant color ${hex} should stay muted and watercolor-harmonized`,
         ).toBeLessThanOrEqual(0.58);
       }
+
+      // Colored-pencil hatching and grouped warm user-plant distinctness halo tokens
+      expect(style.halo.glowColor).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(style.halo.ringColor).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(style.halo.groundLightColor).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(style.halo.restAlpha).toBeGreaterThanOrEqual(0.18);
+      expect(style.halo.restAlpha).toBeLessThanOrEqual(0.45);
+      expect(style.halo.hoverAlpha).toBeGreaterThan(style.halo.restAlpha + 0.14);
+      expect(style.halo.hoverAlpha).toBeLessThanOrEqual(0.78);
+      expect(style.halo.groundLightRestAlpha).toBeGreaterThanOrEqual(0.18);
+      expect(style.halo.groundLightHoverAlpha).toBeGreaterThan(style.halo.groundLightRestAlpha + 0.12);
+
+      // Halo and ground light stay warm cream-gold (red channel comfortably above blue)
+      const [hr, hg, hb] = parseHexRgb(style.halo.glowColor);
+      expect(hr).toBeGreaterThan(230);
+      expect(hg).toBeGreaterThan(195);
+      expect(hr - hb).toBeGreaterThanOrEqual(45);
     }
+
+    // Seasonal background-sampled hue alignment checks (independent truth from public/seasons/*.webp):
+    // Spring background is warm sunlit yellow-green (red closer to green, noticeably above blue)
+    const springStyle = getPlantWatercolorStyle('spring', false);
+    const [spR, spG, spB] = parseHexRgb(springStyle.foliageMid);
+    expect(spG).toBeGreaterThan(spB + 28);
+    expect(spR).toBeGreaterThan(spB + 22);
+
+    // Autumn background is warm russet/amber-ochre (red dominates blue strongly)
+    const autumnStyle = getPlantWatercolorStyle('autumn', false);
+    const [auR, , auB] = parseHexRgb(autumnStyle.foliageMid);
+    expect(auR - auB).toBeGreaterThanOrEqual(55);
+
+    // Winter background has cool periwinkle-slate snow shadow (blue > red) and warm dried-sedge reeds (red > blue)
+    const winterStyle = getPlantWatercolorStyle('winter', false);
+    const [wsR, , wsB] = parseHexRgb(winterStyle.snowShadow);
+    expect(wsB).toBeGreaterThan(wsR + 12);
+    const [wrR, , wrB] = parseHexRgb(winterStyle.reedStalk);
+    expect(wrR).toBeGreaterThan(wrB + 18);
 
     // Verify rendering all 4 memory kinds applies soft edge blur on canvas without leaking blur or errors
     const referenceDate = new Date('2026-12-15T12:00:00Z');
@@ -1103,6 +1140,488 @@ describe('softened watercolor plant rendering', () => {
     expect(softBlurDraws).toBeGreaterThanOrEqual(memories.length);
     expect(maxShadowBlurUsed).toBeGreaterThanOrEqual(3);
     expect(rawCtx.shadowBlur).toBe(0);
+  });
+
+  function parseRgbaColor(color: string): { r: number; g: number; b: number; a: number } | null {
+    const m = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(color);
+    if (m) {
+      return {
+        r: Number(m[1]),
+        g: Number(m[2]),
+        b: Number(m[3]),
+        a: m[4] === undefined ? 1 : Number(m[4]),
+      };
+    }
+    if (/^#[0-9a-f]{6}$/i.test(color)) {
+      const [r, g, b] = parseHexRgb(color);
+      return { r, g, b, a: 1 };
+    }
+    return null;
+  }
+
+  function isWarmGoldColor(color: string): boolean {
+    const c = parseRgbaColor(color);
+    return c !== null && c.r >= 230 && c.g >= 190 && c.r - c.b >= 35;
+  }
+
+  function isMutedPencilColor(color: string): boolean {
+    const c = parseRgbaColor(color);
+    if (!c) return false;
+    const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+    const maxCh = Math.max(c.r, c.g, c.b);
+    const minCh = Math.min(c.r, c.g, c.b);
+    return lum >= 45 && lum <= 135 && maxCh - minCh <= 55;
+  }
+
+  function createRecordingCanvasMock() {
+    const { ctx, issues } = createValidatingCanvasMock();
+    const rawCtx = ctx as unknown as Record<string, unknown>;
+    interface RecordedRadial {
+      worldX: number;
+      worldY: number;
+      r1: number;
+      scaleX: number;
+      scaleY: number;
+      stops: Array<{ offset: number; color: string }>;
+    }
+    interface RecordedStroke {
+      strokeStyle: string;
+      globalAlpha: number;
+      lineWidth: number;
+      shadowBlur: number;
+      moveCount: number;
+      width: number;
+      height: number;
+    }
+
+    const radials: RecordedRadial[] = [];
+    const strokes: RecordedStroke[] = [];
+    let softTranslucentWashes = 0;
+
+    let tx = 0;
+    let ty = 0;
+    let sx = 1;
+    let sy = 1;
+    let pathMoves = 0;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+
+    const recordPt = (x: number, y: number) => {
+      const wx = tx + x * sx;
+      const wy = ty + y * sy;
+      if (wx < minX) minX = wx;
+      if (wx > maxX) maxX = wx;
+      if (wy < minY) minY = wy;
+      if (wy > maxY) maxY = wy;
+    };
+
+    const stateStack: Array<{
+      globalAlpha: number;
+      shadowBlur: number;
+      shadowColor: string;
+      strokeStyle: string;
+      lineWidth: number;
+      tx: number;
+      ty: number;
+      sx: number;
+      sy: number;
+    }> = [];
+
+    rawCtx.shadowBlur = 0;
+    rawCtx.shadowColor = 'transparent';
+    rawCtx.drawImage = () => undefined;
+    rawCtx.createPattern = () => ({});
+    rawCtx.save = () => {
+      stateStack.push({
+        globalAlpha: Number(rawCtx.globalAlpha ?? 1),
+        shadowBlur: Number(rawCtx.shadowBlur ?? 0),
+        shadowColor: String(rawCtx.shadowColor ?? 'transparent'),
+        strokeStyle: String(rawCtx.strokeStyle ?? ''),
+        lineWidth: Number(rawCtx.lineWidth ?? 1),
+        tx,
+        ty,
+        sx,
+        sy,
+      });
+    };
+    rawCtx.restore = () => {
+      const prev = stateStack.pop();
+      if (prev) {
+        rawCtx.globalAlpha = prev.globalAlpha;
+        rawCtx.shadowBlur = prev.shadowBlur;
+        rawCtx.shadowColor = prev.shadowColor;
+        rawCtx.strokeStyle = prev.strokeStyle;
+        rawCtx.lineWidth = prev.lineWidth;
+        tx = prev.tx;
+        ty = prev.ty;
+        sx = prev.sx;
+        sy = prev.sy;
+      }
+    };
+    const origTranslate = rawCtx.translate as (x: number, y: number) => void;
+    rawCtx.translate = (x: number, y: number) => {
+      origTranslate(x, y);
+      tx += x * sx;
+      ty += y * sy;
+    };
+    const origScale = rawCtx.scale as (x: number, y: number) => void;
+    rawCtx.scale = (x: number, y: number) => {
+      origScale(x, y);
+      sx *= x;
+      sy *= y;
+    };
+    const origBeginPath = rawCtx.beginPath as () => void;
+    rawCtx.beginPath = () => {
+      pathMoves = 0;
+      minX = Infinity;
+      maxX = -Infinity;
+      minY = Infinity;
+      maxY = -Infinity;
+      origBeginPath();
+    };
+    const origMoveTo = rawCtx.moveTo as (x: number, y: number) => void;
+    rawCtx.moveTo = (x: number, y: number) => {
+      pathMoves += 1;
+      recordPt(x, y);
+      origMoveTo(x, y);
+    };
+    const origLineTo = rawCtx.lineTo as (x: number, y: number) => void;
+    rawCtx.lineTo = (x: number, y: number) => {
+      recordPt(x, y);
+      origLineTo(x, y);
+    };
+    const origQuad = rawCtx.quadraticCurveTo as (cx: number, cy: number, x: number, y: number) => void;
+    rawCtx.quadraticCurveTo = (cx: number, cy: number, x: number, y: number) => {
+      recordPt(x, y);
+      origQuad(cx, cy, x, y);
+    };
+    const origArc = rawCtx.arc as (x: number, y: number, r: number, sa: number, ea: number) => void;
+    rawCtx.arc = (x: number, y: number, r: number, sa: number, ea: number) => {
+      recordPt(x - r, y - r);
+      recordPt(x + r, y + r);
+      origArc(x, y, r, sa, ea);
+    };
+    const origFill = rawCtx.fill as () => void;
+    rawCtx.fill = () => {
+      const blur = Number(rawCtx.shadowBlur ?? 0);
+      const alpha = Number(rawCtx.globalAlpha ?? 1);
+      if (blur > 0 && alpha > 0.04 && alpha <= 0.75) {
+        softTranslucentWashes += 1;
+      }
+      origFill();
+    };
+    rawCtx.createRadialGradient = (x0: number, y0: number, _r0: number, _x1: number, _y1: number, r1: number) => {
+      const rec: RecordedRadial = {
+        worldX: tx + x0 * sx,
+        worldY: ty + y0 * sy,
+        r1,
+        scaleX: Math.abs(sx),
+        scaleY: Math.abs(sy),
+        stops: [],
+      };
+      radials.push(rec);
+      return {
+        addColorStop: (offset: number, color: string) => {
+          rec.stops.push({ offset, color });
+        },
+      };
+    };
+    rawCtx.stroke = () => {
+      strokes.push({
+        strokeStyle: String(rawCtx.strokeStyle ?? ''),
+        globalAlpha: Number(rawCtx.globalAlpha ?? 1),
+        lineWidth: Number(rawCtx.lineWidth ?? 1),
+        shadowBlur: Number(rawCtx.shadowBlur ?? 0),
+        moveCount: Math.max(1, pathMoves),
+        width: Number.isFinite(minX) ? maxX - minX : 0,
+        height: Number.isFinite(minY) ? maxY - minY : 0,
+      });
+    };
+
+    return {
+      ctx,
+      rawCtx,
+      issues,
+      radials,
+      strokes,
+      getSoftTranslucentWashes: () => softTranslucentWashes,
+    };
+  }
+
+  it('draws a warm highlight halo ring/glow and soft elliptical ground light spot on resting user & demo seed plants, strengthened on hover', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const demoSeeds = createDemoSeedMemories(referenceDate);
+    // Stage 1 demo seed herb planted 14 days ago (Dec 1 = winter), viewed in spring -> non-special resting demo plant
+    const restingDemoPlant = demoSeeds.find((m) => m.id === 'demo-mem-dumplings')!;
+    const restingUserPlant: Memory = {
+      ...restingDemoPlant,
+      id: 'user-mem-custom-shrub',
+      gardenId: 'user-garden-1',
+      kind: 'photo',
+      anchorId: 'bed-terrace',
+      plantSeed: 8821,
+      plantedAt: '2026-11-28T12:00:00Z', // Stage 1 in autumn, viewed in spring -> non-special
+    };
+    const tallReedsPlant = demoSeeds.find((m) => m.id === 'demo-mem-cicadas')!;
+    const springImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+
+    function capturePlantRender(memory: Memory, hovered: boolean, dusk = false, reducedMotion = false) {
+      const rec = createRecordingCanvasMock();
+      const hitBoxes = renderGardenScene(rec.ctx, {
+        width: 1080,
+        height: 640,
+        season: 'spring',
+        dusk,
+        timeSec: 1.2,
+        referenceDate,
+        memories: [memory],
+        selectedMemoryId: null,
+        hoveredMemoryId: hovered ? memory.id : null,
+        hoveredAnchorId: null,
+        recentPlantedIds: new Map(),
+        recentWateredIds: new Map(),
+        nowMs: 1200,
+        reducedMotion,
+        backgroundImages: { spring: springImg },
+      });
+
+      const metrics = getSceneMetrics(1080, 640);
+      const anchor = GARDEN_ANCHORS.find((a) => a.id === memory.anchorId)!;
+      const pt = metrics.projectPoint(anchor.x, anchor.y);
+
+      // Soft ground light spot uses elliptical radial scaling (scaleY < scaleX) so top/bottom fade cleanly to alpha 0
+      const groundLightSpots = rec.radials.filter(
+        (g) =>
+          Math.abs(g.worldX - pt.x) <= 14 &&
+          Math.abs(g.worldY - pt.y) <= 14 &&
+          g.scaleY < g.scaleX * 0.65 &&
+          g.stops.length >= 2 &&
+          isWarmGoldColor(g.stops[0].color) &&
+          (parseRgbaColor(g.stops[g.stops.length - 1].color)?.a ?? 1) === 0,
+      );
+      const crownHalos = rec.radials.filter(
+        (g) =>
+          Math.abs(g.worldX - pt.x) <= 28 &&
+          g.worldY < pt.y - 6 &&
+          g.stops.length >= 2 &&
+          isWarmGoldColor(g.stops[0].color) &&
+          (parseRgbaColor(g.stops[g.stops.length - 1].color)?.a ?? 1) === 0,
+      );
+      const warmHaloRings = rec.strokes.filter(
+        (s) => isWarmGoldColor(s.strokeStyle) && s.shadowBlur > 0,
+      );
+
+      const maxStopAlpha = (list: typeof rec.radials) =>
+        Math.max(0, ...list.map((g) => parseRgbaColor(g.stops[0].color)?.a ?? 0));
+      const maxRingAlpha = (list: typeof rec.strokes) =>
+        Math.max(0, ...list.map((s) => (parseRgbaColor(s.strokeStyle)?.a ?? 0) * s.globalAlpha));
+
+      return {
+        issues: rec.issues,
+        hitBox: hitBoxes[0],
+        groundLightSpots,
+        crownHalos,
+        warmHaloRings,
+        peakGroundLightAlpha: maxStopAlpha(groundLightSpots),
+        peakHaloGlowAlpha: maxStopAlpha(crownHalos),
+        peakHaloRadius: Math.max(0, ...crownHalos.map((g) => g.r1)),
+        peakHaloRingAlpha: maxRingAlpha(warmHaloRings),
+      };
+    }
+
+    // Both user-planted and demo seed plants get resting warm halo + soft elliptical ground light spot
+    for (const mem of [restingUserPlant, restingDemoPlant]) {
+      const rest = capturePlantRender(mem, false);
+      expect(rest.issues).toEqual([]);
+      expect(rest.groundLightSpots.length, `${mem.id} should render a soft elliptical warm ground light spot at rest`).toBeGreaterThanOrEqual(1);
+      expect(rest.crownHalos.length, `${mem.id} should render a warm highlight halo glow at rest`).toBeGreaterThanOrEqual(1);
+      expect(rest.warmHaloRings.length, `${mem.id} should render a feathered warm highlight halo ring at rest`).toBeGreaterThanOrEqual(1);
+      expect(rest.peakGroundLightAlpha).toBeGreaterThanOrEqual(0.16);
+      expect(rest.peakHaloGlowAlpha).toBeGreaterThanOrEqual(0.16);
+
+      // Resting halo ring frames outside the plant silhouette (diameter >= 1.9 * plant hitbox radius)
+      const largestRingSpan = Math.max(...rest.warmHaloRings.map((r) => Math.max(r.width, r.height)));
+      expect(largestRingSpan, `${mem.id} halo ring should frame outside plant silhouette`).toBeGreaterThanOrEqual(
+        rest.hitBox.radius * 1.9,
+      );
+
+      // Hover strengthens the warm highlight halo glow, halo ring, and ground light spot
+      const hovered = capturePlantRender(mem, true);
+      expect(hovered.issues).toEqual([]);
+      expect(hovered.peakHaloGlowAlpha).toBeGreaterThan(rest.peakHaloGlowAlpha + 0.1);
+      expect(hovered.peakHaloRadius).toBeGreaterThan(rest.peakHaloRadius);
+      expect(hovered.peakHaloRingAlpha).toBeGreaterThan(rest.peakHaloRingAlpha + 0.1);
+      expect(hovered.peakGroundLightAlpha).toBeGreaterThan(rest.peakGroundLightAlpha + 0.1);
+    }
+
+    // Tall voice reeds receive a taller-than-wide halo ring framing their slender silhouette
+    const reedsRest = capturePlantRender(tallReedsPlant, false);
+    const reedsPrimaryRing = reedsRest.warmHaloRings[reedsRest.warmHaloRings.length - 1];
+    expect(reedsPrimaryRing.height).toBeGreaterThan(reedsPrimaryRing.width);
+
+    // Dusk + reducedMotion renders cleanly with warm distinctness halo intact
+    const duskReduced = capturePlantRender(restingDemoPlant, true, true, true);
+    expect(duskReduced.issues).toEqual([]);
+    expect(duskReduced.crownHalos.length).toBeGreaterThanOrEqual(1);
+    expect(duskReduced.groundLightSpots.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('grounds every plant with a soft elliptically-scaled radial watercolor wash pool shadow across all seasons and kinds', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const demoSeeds = createDemoSeedMemories(referenceDate);
+    const sampleByKind = [
+      demoSeeds.find((m) => m.kind === 'milestone')!,
+      demoSeeds.find((m) => m.kind === 'photo')!,
+      demoSeeds.find((m) => m.kind === 'voice')!,
+      demoSeeds.find((m) => m.kind === 'note')!,
+    ];
+    const metrics = getSceneMetrics(1080, 640);
+    const bgImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+
+    for (const season of ALL_SEASONS) {
+      for (const mem of sampleByKind) {
+        const rec = createRecordingCanvasMock();
+        renderGardenScene(rec.ctx, {
+          width: 1080,
+          height: 640,
+          season,
+          dusk: false,
+          timeSec: 1.0,
+          referenceDate,
+          memories: [mem],
+          selectedMemoryId: null,
+          hoveredMemoryId: null,
+          hoveredAnchorId: null,
+          recentPlantedIds: new Map(),
+          recentWateredIds: new Map(),
+          nowMs: 1000,
+          backgroundImages: { [season]: bgImg },
+        });
+
+        expect(rec.issues).toEqual([]);
+        const anchor = GARDEN_ANCHORS.find((a) => a.id === mem.anchorId)!;
+        const pt = metrics.projectPoint(anchor.x, anchor.y);
+
+        // Ground shadow uses elliptical radial scaling (scaleY < scaleX) so the wash pool fades to 0 on all sides
+        const shadowWashPools = rec.radials.filter((g) => {
+          if (
+            Math.abs(g.worldX - pt.x) > 14 ||
+            Math.abs(g.worldY - pt.y) > 14 ||
+            g.scaleY >= g.scaleX * 0.65 ||
+            g.stops.length < 2
+          ) {
+            return false;
+          }
+          const inner = parseRgbaColor(g.stops[0].color);
+          const outer = parseRgbaColor(g.stops[g.stops.length - 1].color);
+          if (!inner || !outer) return false;
+          const innerLum = 0.2126 * inner.r + 0.7152 * inner.g + 0.0722 * inner.b;
+          return innerLum < 140 && inner.a > 0.08 && inner.a <= 0.42 && outer.a === 0;
+        });
+
+        expect(
+          shadowWashPools.length,
+          `${season} ${mem.kind} should cast a soft elliptically-scaled radial watercolor wash pool shadow`,
+        ).toBeGreaterThanOrEqual(1);
+      }
+    }
+  });
+
+  it('applies colored-pencil hatching, translucent soft-edge washes, and warm halos consistently across all 4 kinds, 5 stages, 4 seasons, and dusk', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const stageAgesDays: readonly number[] = [2, 12, 50, 160, 420];
+    const kindSpecs = [
+      { kind: 'milestone' as const, anchorId: 'grove-heart' },
+      { kind: 'photo' as const, anchorId: 'bed-terrace' },
+      { kind: 'voice' as const, anchorId: 'pond-reeds' },
+      { kind: 'note' as const, anchorId: 'bed-herb' },
+    ];
+    const bgImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+    const metrics = getSceneMetrics(1080, 640);
+    const lightingCases: ReadonlyArray<{ season: Season; dusk: boolean }> = [
+      { season: 'spring', dusk: false },
+      { season: 'summer', dusk: false },
+      { season: 'autumn', dusk: false },
+      { season: 'winter', dusk: false },
+      { season: 'autumn', dusk: true },
+    ];
+
+    for (const { season, dusk } of lightingCases) {
+      for (const spec of kindSpecs) {
+        const anchor = GARDEN_ANCHORS.find((a) => a.id === spec.anchorId)!;
+        const pt = metrics.projectPoint(anchor.x, anchor.y);
+
+        for (let stage = 0; stage < stageAgesDays.length; stage += 1) {
+          const plantedAt = new Date(
+            referenceDate.getTime() - stageAgesDays[stage] * 24 * 60 * 60 * 1000,
+          ).toISOString();
+          const mem: Memory = {
+            id: `matrix-${spec.kind}-s${stage}`,
+            gardenId: 'user-garden',
+            kind: spec.kind,
+            titleEn: `${spec.kind} stage ${stage}`,
+            titleCn: `${spec.kind} 阶段 ${stage}`,
+            bodyEn: 'Matrix verification memory',
+            bodyCn: '测试记忆',
+            anchorId: spec.anchorId,
+            plantSeed: 3100 + stage * 97,
+            plantedAt,
+            waterings: [],
+          };
+
+          const rec = createRecordingCanvasMock();
+          const hitBoxes = renderGardenScene(rec.ctx, {
+            width: 1080,
+            height: 640,
+            season,
+            dusk,
+            timeSec: 1.5,
+            referenceDate,
+            memories: [mem],
+            selectedMemoryId: null,
+            hoveredMemoryId: null,
+            hoveredAnchorId: null,
+            recentPlantedIds: new Map(),
+            recentWateredIds: new Map(),
+            nowMs: 1500,
+            backgroundImages: { [season]: bgImg },
+          });
+
+          const label = `${season} dusk=${dusk} ${spec.kind} stage ${stage}`;
+          expect(rec.issues, `${label} canvas issues`).toEqual([]);
+          expect(hitBoxes, `${label} hitbox`).toHaveLength(1);
+          expect(rec.rawCtx.shadowBlur, `${label} should not leak shadowBlur`).toBe(0);
+          expect(
+            rec.getSoftTranslucentWashes(),
+            `${label} should paint soft-edge translucent watercolor washes`,
+          ).toBeGreaterThanOrEqual(1);
+
+          // Colored-pencil hatching: multiple delicate muted strokes (independent of batching or CSS encoding)
+          const pencilMarks = rec.strokes
+            .filter((s) => {
+              const c = parseRgbaColor(s.strokeStyle);
+              const effAlpha = (c?.a ?? 1) * s.globalAlpha;
+              return isMutedPencilColor(s.strokeStyle) && effAlpha > 0.08 && effAlpha <= 0.45 && s.lineWidth <= 2.4;
+            })
+            .reduce((sum, s) => sum + s.moveCount, 0);
+          expect(pencilMarks, `${label} should draw multiple fine colored-pencil hatch marks`).toBeGreaterThanOrEqual(3);
+
+          // Warm distinctness halo glow + soft ground light spot present on every kind & stage
+          const hasGroundLight = rec.radials.some(
+            (g) =>
+              Math.abs(g.worldX - pt.x) <= 14 &&
+              Math.abs(g.worldY - pt.y) <= 14 &&
+              isWarmGoldColor(g.stops[0]?.color ?? '') &&
+              (parseRgbaColor(g.stops[g.stops.length - 1]?.color ?? '')?.a ?? 1) === 0,
+          );
+          const hasHaloRing = rec.strokes.some((s) => isWarmGoldColor(s.strokeStyle) && s.shadowBlur > 0);
+          expect(hasGroundLight, `${label} should include a warm ground light spot`).toBe(true);
+          expect(hasHaloRing, `${label} should include a feathered warm highlight halo ring`).toBe(true);
+        }
+      }
+    }
   });
 });
 
