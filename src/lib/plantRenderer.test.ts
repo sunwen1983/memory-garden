@@ -19,6 +19,13 @@ import {
   renderGardenScene,
 } from './plantRenderer';
 import { createDemoSeedMemories } from './seed';
+import {
+  PLANT_SPRITE_URLS,
+  resolvePlantSprite,
+  type DrawablePlantSprite,
+  type PlantSpriteImages,
+  type PlantSpriteKey,
+} from './plantSprites';
 
 const ALL_SEASONS: readonly Season[] = ['spring', 'summer', 'autumn', 'winter'];
 
@@ -1164,15 +1171,6 @@ describe('softened watercolor plant rendering', () => {
     return c !== null && c.r >= 230 && c.g >= 190 && c.r - c.b >= 35;
   }
 
-  function isMutedPencilColor(color: string): boolean {
-    const c = parseRgbaColor(color);
-    if (!c) return false;
-    const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
-    const maxCh = Math.max(c.r, c.g, c.b);
-    const minCh = Math.min(c.r, c.g, c.b);
-    return lum >= 45 && lum <= 135 && maxCh - minCh <= 55;
-  }
-
   function createRecordingCanvasMock() {
     const { ctx, issues } = createValidatingCanvasMock();
     const rawCtx = ctx as unknown as Record<string, unknown>;
@@ -1529,7 +1527,7 @@ describe('softened watercolor plant rendering', () => {
     }
   });
 
-  it('applies colored-pencil hatching, translucent soft-edge washes, and warm halos consistently across all 4 kinds, 5 stages, 4 seasons, and dusk', () => {
+  it('renders watercolor sprites with soft ground shadow washes and warm breathing halos consistently across all 4 kinds, 5 stages, 4 seasons, and dusk', () => {
     const referenceDate = new Date('2026-12-15T12:00:00Z');
     const stageAgesDays: readonly number[] = [2, 12, 50, 160, 420];
     const kindSpecs = [
@@ -1539,6 +1537,8 @@ describe('softened watercolor plant rendering', () => {
       { kind: 'note' as const, anchorId: 'bed-herb' },
     ];
     const bgImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+    const plantSprites = createFakePlantSprites();
+    const spriteImages = new Set<unknown>(Object.values(plantSprites));
     const metrics = getSceneMetrics(1080, 640);
     const lightingCases: ReadonlyArray<{ season: Season; dusk: boolean }> = [
       { season: 'spring', dusk: false },
@@ -1572,6 +1572,10 @@ describe('softened watercolor plant rendering', () => {
           };
 
           const rec = createRecordingCanvasMock();
+          const drawnSprites: unknown[] = [];
+          rec.rawCtx.drawImage = (img: unknown) => {
+            if (spriteImages.has(img)) drawnSprites.push(img);
+          };
           const hitBoxes = renderGardenScene(rec.ctx, {
             width: 1080,
             height: 640,
@@ -1587,28 +1591,23 @@ describe('softened watercolor plant rendering', () => {
             recentWateredIds: new Map(),
             nowMs: 1500,
             backgroundImages: { [season]: bgImg },
+            plantSprites,
           });
 
           const label = `${season} dusk=${dusk} ${spec.kind} stage ${stage}`;
+          const expectedKey = resolvePlantSprite(spec.kind, stage as 0 | 1 | 2 | 3 | 4).key;
           expect(rec.issues, `${label} canvas issues`).toEqual([]);
           expect(hitBoxes, `${label} hitbox`).toHaveLength(1);
           expect(rec.rawCtx.shadowBlur, `${label} should not leak shadowBlur`).toBe(0);
+          expect(drawnSprites, `${label} should draw its mapped watercolor sprite`).toEqual([
+            plantSprites[expectedKey],
+          ]);
           expect(
             rec.getSoftTranslucentWashes(),
-            `${label} should paint soft-edge translucent watercolor washes`,
+            `${label} should paint soft-edge ground shadow washes`,
           ).toBeGreaterThanOrEqual(1);
 
-          // Colored-pencil hatching: multiple delicate muted strokes (independent of batching or CSS encoding)
-          const pencilMarks = rec.strokes
-            .filter((s) => {
-              const c = parseRgbaColor(s.strokeStyle);
-              const effAlpha = (c?.a ?? 1) * s.globalAlpha;
-              return isMutedPencilColor(s.strokeStyle) && effAlpha > 0.08 && effAlpha <= 0.45 && s.lineWidth <= 2.4;
-            })
-            .reduce((sum, s) => sum + s.moveCount, 0);
-          expect(pencilMarks, `${label} should draw multiple fine colored-pencil hatch marks`).toBeGreaterThanOrEqual(3);
-
-          // Warm distinctness halo glow + soft ground light spot present on every kind & stage
+          // Warm breathing halo glow + soft ground light spot present on every kind & stage
           const hasGroundLight = rec.radials.some(
             (g) =>
               Math.abs(g.worldX - pt.x) <= 14 &&
@@ -1618,7 +1617,7 @@ describe('softened watercolor plant rendering', () => {
           );
           const hasHaloRing = rec.strokes.some((s) => isWarmGoldColor(s.strokeStyle) && s.shadowBlur > 0);
           expect(hasGroundLight, `${label} should include a warm ground light spot`).toBe(true);
-          expect(hasHaloRing, `${label} should include a feathered warm highlight halo ring`).toBe(true);
+          expect(hasHaloRing, `${label} should include a feathered warm breathing halo ring`).toBe(true);
         }
       }
     }
@@ -1803,5 +1802,264 @@ describe('East Garden rendering and hit-testing', () => {
     );
     expect(groundHit?.section).toBe('east');
     expect(groundHit?.zone).not.toBe('grove');
+  });
+});
+
+function createFakePlantSprites(): PlantSpriteImages {
+  const dims: Record<PlantSpriteKey, [number, number]> = {
+    sprout: [378, 384],
+    'shrub-young': [512, 464],
+    'shrub-mature': [480, 512],
+    'shrub-flourishing': [433, 512],
+    'grass-young': [311, 512],
+    'grass-mature': [242, 512],
+    'grass-flourishing': [226, 512],
+    'tree-young': [293, 512],
+    'tree-mature': [263, 512],
+    'tree-flourishing': [354, 512],
+    'herb-young': [429, 512],
+    'herb-mature': [390, 512],
+    'herb-flourishing': [344, 512],
+  };
+  const images: PlantSpriteImages = {};
+  for (const key of Object.keys(PLANT_SPRITE_URLS) as PlantSpriteKey[]) {
+    const [w, h] = dims[key];
+    images[key] = {
+      width: w,
+      height: h,
+      naturalWidth: w,
+      naturalHeight: h,
+      complete: true,
+    } satisfies DrawablePlantSprite;
+  }
+  return images;
+}
+
+describe('sprite plant rendering and breathing golden halo', () => {
+  it('draws mapped sprites bottom-center anchored with depthScale sizing, stage-4 scale-up, breathing golden halo, reduced-motion freeze, watering & anniversary bloom', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const plantSprites = createFakePlantSprites();
+    const spriteImages = new Set<unknown>(Object.values(plantSprites));
+    const bgImg = { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true };
+    const metrics = getSceneMetrics(1080, 640);
+
+    function recordScene(input: {
+      memories: readonly Memory[];
+      timeSec: number;
+      hoveredMemoryId?: string | null;
+      selectedMemoryId?: string | null;
+      reducedMotion?: boolean;
+      recentWateredIds?: ReadonlyMap<string, number>;
+    }) {
+      const { ctx, issues } = createValidatingCanvasMock();
+      const rawCtx = ctx as unknown as Record<string, unknown>;
+      const spriteDraws: Array<{
+        img: unknown;
+        worldDx: number;
+        worldDy: number;
+        dw: number;
+        dh: number;
+      }> = [];
+      const radials: Array<{
+        worldX: number;
+        worldY: number;
+        r1: number;
+        stops: Array<{ offset: number; color: string }>;
+      }> = [];
+      const ellipseCalls: Array<{ x: number; y: number; rx: number; ry: number }> = [];
+
+      let tx = 0;
+      let ty = 0;
+      let sx = 1;
+      let sy = 1;
+      const stack: Array<{ tx: number; ty: number; sx: number; sy: number }> = [];
+
+      rawCtx.shadowBlur = 0;
+      rawCtx.shadowColor = 'transparent';
+      rawCtx.save = () => stack.push({ tx, ty, sx, sy });
+      rawCtx.restore = () => {
+        const prev = stack.pop();
+        if (prev) ({ tx, ty, sx, sy } = prev);
+      };
+      const origTranslate = rawCtx.translate as (x: number, y: number) => void;
+      rawCtx.translate = (x: number, y: number) => {
+        origTranslate(x, y);
+        tx += x * sx;
+        ty += y * sy;
+      };
+      const origScale = rawCtx.scale as (x: number, y: number) => void;
+      rawCtx.scale = (x: number, y: number) => {
+        origScale(x, y);
+        sx *= x;
+        sy *= y;
+      };
+      const origEllipse = rawCtx.ellipse as (
+        x: number,
+        y: number,
+        rx: number,
+        ry: number,
+        rot: number,
+        sa: number,
+        ea: number,
+      ) => void;
+      rawCtx.ellipse = (x: number, y: number, rx: number, ry: number, rot: number, sa: number, ea: number) => {
+        ellipseCalls.push({ x: tx + x * sx, y: ty + y * sy, rx, ry });
+        origEllipse(x, y, rx, ry, rot, sa, ea);
+      };
+      rawCtx.createRadialGradient = (x0: number, y0: number, _r0: number, _x1: number, _y1: number, r1: number) => {
+        const rec = { worldX: tx + x0 * sx, worldY: ty + y0 * sy, r1, stops: [] as Array<{ offset: number; color: string }> };
+        radials.push(rec);
+        return {
+          addColorStop: (offset: number, color: string) => rec.stops.push({ offset, color }),
+        };
+      };
+      rawCtx.drawImage = (img: unknown, dx: number, dy: number, dw: number, dh: number) => {
+        if (spriteImages.has(img)) {
+          spriteDraws.push({
+            img,
+            worldDx: tx + dx * sx,
+            worldDy: ty + dy * sy,
+            dw: dw * Math.abs(sx),
+            dh: dh * Math.abs(sy),
+          });
+        }
+      };
+
+      const hitBoxes = renderGardenScene(ctx, {
+        width: 1080,
+        height: 640,
+        season: 'spring',
+        dusk: false,
+        timeSec: input.timeSec,
+        referenceDate,
+        memories: input.memories,
+        selectedMemoryId: input.selectedMemoryId ?? null,
+        hoveredMemoryId: input.hoveredMemoryId ?? null,
+        hoveredAnchorId: null,
+        recentPlantedIds: new Map(),
+        recentWateredIds: input.recentWateredIds ?? new Map(),
+        nowMs: Math.round(input.timeSec * 1000),
+        reducedMotion: input.reducedMotion ?? false,
+        backgroundImages: { spring: bgImg },
+        plantSprites,
+      });
+
+      return { issues, hitBoxes, spriteDraws, radials, ellipseCalls };
+    }
+
+    // 1. All 4 kinds x 5 stages draw the exact mapped sprite bottom-center at anchor, with stage 4 larger than stage 3
+    const stageAges = [2, 12, 50, 160, 420] as const;
+    const kindSpecs = [
+      { kind: 'photo' as const, anchorId: 'bed-terrace' },
+      { kind: 'voice' as const, anchorId: 'pond-reeds' },
+      { kind: 'milestone' as const, anchorId: 'grove-heart' },
+      { kind: 'note' as const, anchorId: 'bed-herb' },
+    ];
+
+    for (const spec of kindSpecs) {
+      const anchor = GARDEN_ANCHORS.find((a) => a.id === spec.anchorId)!;
+      const pt = metrics.projectPoint(anchor.x, anchor.y);
+      const heights: number[] = [];
+
+      for (let stage = 0; stage < stageAges.length; stage += 1) {
+        const mem: Memory = {
+          id: `sprite-${spec.kind}-s${stage}`,
+          gardenId: 'user-garden',
+          kind: spec.kind,
+          titleEn: spec.kind,
+          titleCn: spec.kind,
+          bodyEn: 'body',
+          bodyCn: '正文',
+          anchorId: spec.anchorId,
+          plantSeed: 1000 + stage,
+          plantedAt: new Date(referenceDate.getTime() - stageAges[stage] * 86400_000).toISOString(),
+          waterings: [],
+        };
+
+        const res = recordScene({ memories: [mem], timeSec: 1.0, reducedMotion: true });
+        expect(res.issues).toEqual([]);
+        expect(res.hitBoxes).toHaveLength(1);
+        expect(res.spriteDraws).toHaveLength(1);
+
+        const expectedKey = resolvePlantSprite(spec.kind, stage as 0 | 1 | 2 | 3 | 4).key;
+        const draw = res.spriteDraws[0];
+        expect(draw.img).toBe(plantSprites[expectedKey]);
+        // Bottom-center anchored strictly at projected anchor point
+        expect(draw.worldDx + draw.dw / 2).toBeCloseTo(pt.x, 3);
+        expect(draw.worldDy + draw.dh).toBeCloseTo(pt.y, 3);
+        heights.push(draw.dh);
+      }
+
+      // Stage 4 flourishing sprite is scaled up above stage 3
+      expect(heights[4]).toBeGreaterThan(heights[3] * 1.12);
+    }
+
+    // 2. Breathing halo pulses gently over timeSec, strengthens on hover & selection, and freezes on reducedMotion
+    const shrubMem: Memory = {
+      id: 'mem-breathing-test',
+      gardenId: 'user-garden',
+      kind: 'photo',
+      titleEn: 'Breathing Halo Test',
+      titleCn: '呼吸光晕',
+      bodyEn: 'body',
+      bodyCn: '正文',
+      anchorId: 'bed-terrace',
+      plantSeed: 97, // phase = 0 so sin(0)=0, sin(pi/2)=+1 at t=0.8s, sin(3pi/2)=-1 at t=2.4s (period 3.2s)
+      plantedAt: new Date(referenceDate.getTime() - 60 * 86400_000).toISOString(),
+      waterings: [],
+    };
+    const terraceAnchor = GARDEN_ANCHORS.find((a) => a.id === 'bed-terrace')!;
+    const terracePt = metrics.projectPoint(terraceAnchor.x, terraceAnchor.y);
+
+    const findCrownHalo = (res: ReturnType<typeof recordScene>) =>
+      res.radials.find(
+        (g) => Math.abs(g.worldX - terracePt.x) <= 20 && g.worldY < terracePt.y - 6 && g.stops.length >= 2,
+      );
+
+    const breathPeak = recordScene({ memories: [shrubMem], timeSec: 0.8, reducedMotion: false });
+    const breathTrough = recordScene({ memories: [shrubMem], timeSec: 2.4, reducedMotion: false });
+    const peakHalo = findCrownHalo(breathPeak)!;
+    const troughHalo = findCrownHalo(breathTrough)!;
+    expect(peakHalo).toBeDefined();
+    expect(troughHalo).toBeDefined();
+    expect(peakHalo.r1).toBeGreaterThan(troughHalo.r1 * 1.06);
+
+    // prefers-reduced-motion disables pulse completely across time
+    const reducedA = recordScene({ memories: [shrubMem], timeSec: 0.8, reducedMotion: true });
+    const reducedB = recordScene({ memories: [shrubMem], timeSec: 2.4, reducedMotion: true });
+    expect(findCrownHalo(reducedA)!.r1).toBeCloseTo(findCrownHalo(reducedB)!.r1, 5);
+    expect(findCrownHalo(reducedA)!.stops[0].color).toBe(findCrownHalo(reducedB)!.stops[0].color);
+
+    // Stronger on hover and strongest on selection
+    const restAtBase = recordScene({ memories: [shrubMem], timeSec: 0, reducedMotion: true });
+    const hovered = recordScene({
+      memories: [shrubMem],
+      timeSec: 0,
+      hoveredMemoryId: shrubMem.id,
+      reducedMotion: true,
+    });
+    const selected = recordScene({
+      memories: [shrubMem],
+      timeSec: 0,
+      selectedMemoryId: shrubMem.id,
+      reducedMotion: true,
+    });
+    expect(findCrownHalo(hovered)!.r1).toBeGreaterThan(findCrownHalo(restAtBase)!.r1);
+    expect(findCrownHalo(selected)!.r1).toBeGreaterThan(findCrownHalo(hovered)!.r1);
+
+    // 3. Watering ripples and anniversary bloom remain intact with sprite rendering
+    const anniversaryTree = createDemoSeedMemories(referenceDate).find(
+      (m) => m.id === 'demo-mem-first-snow',
+    )!;
+    const watered = recordScene({
+      memories: [anniversaryTree],
+      timeSec: 1.5,
+      recentWateredIds: new Map([[anniversaryTree.id, 1100]]),
+      reducedMotion: false,
+    });
+    expect(watered.issues).toEqual([]);
+    expect(watered.spriteDraws).toHaveLength(1);
+    expect(watered.ellipseCalls.length).toBeGreaterThanOrEqual(4); // watering ripples + droplets
+    expect(watered.hitBoxes).toHaveLength(1);
   });
 });

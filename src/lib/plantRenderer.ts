@@ -1,4 +1,4 @@
-import type { GardenSection, GrowthStage, Memory, PlantAnchor, Season } from '../types';
+import type { GardenSection, GrowthStage, Memory, MemoryKind, PlantAnchor, Season } from '../types';
 import {
   anchorsForKind,
   anchorsForSection,
@@ -10,6 +10,12 @@ import {
   pondGeometryForSection,
   seasonFromDate,
 } from './garden';
+import {
+  computePlantSpriteLayout,
+  isPlantSpriteReady,
+  resolvePlantSprite,
+  type PlantSpriteImages,
+} from './plantSprites';
 import {
   computeCoverDrawRect,
   isBackgroundImageReady,
@@ -121,6 +127,8 @@ export function getSceneMetrics(
 
 interface PlantDrawResult {
   radius: number;
+  hitRx: number;
+  hitRy: number;
   centerOffsetY: number;
 }
 
@@ -129,10 +137,10 @@ interface PlantDrawContext {
   x: number;
   y: number;
   scale: number;
+  kind: MemoryKind;
   stage: GrowthStage;
   seed: number;
-  season: Season;
-  palette: SeasonPalette;
+  timeSec: number;
   style: PlantWatercolorStyle;
   sway: number;
   anniversary: boolean;
@@ -140,6 +148,7 @@ interface PlantDrawContext {
   isHovered: boolean;
   isSelected: boolean;
   reducedMotion: boolean;
+  plantSprites?: PlantSpriteImages;
 }
 
 export interface SceneRenderOptions {
@@ -163,6 +172,8 @@ export interface SceneRenderOptions {
   backgroundImages?: SeasonBackgroundImages;
   /** Active season crossfade state driven by GardenCanvas when the user changes season. */
   seasonTransition?: SeasonTransitionState | null;
+  /** Preloaded transparent watercolor plant sprites keyed by PlantSpriteKey. */
+  plantSprites?: PlantSpriteImages;
 }
 
 export interface PlantHitBox {
@@ -170,6 +181,8 @@ export interface PlantHitBox {
   x: number;
   y: number;
   radius: number;
+  rx?: number;
+  ry?: number;
 }
 
 export interface SeasonPalette {
@@ -518,13 +531,13 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     snowShadow: '#9ea8c4',
     groundShadowTint: 'rgba(104, 96, 62, 0.20)',
     halo: {
-      glowColor: '#fce5a6',
-      ringColor: '#f6d686',
-      groundLightColor: '#fff2ca',
-      restAlpha: 0.28,
-      hoverAlpha: 0.58,
-      groundLightRestAlpha: 0.26,
-      groundLightHoverAlpha: 0.52,
+      glowColor: '#f6ce72',
+      ringColor: '#f0c25e',
+      groundLightColor: '#fff5d4',
+      restAlpha: 0.3,
+      hoverAlpha: 0.6,
+      groundLightRestAlpha: 0.28,
+      groundLightHoverAlpha: 0.54,
     },
   },
   summer: {
@@ -546,13 +559,13 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     snowShadow: '#95a3bf',
     groundShadowTint: 'rgba(72, 82, 46, 0.22)',
     halo: {
-      glowColor: '#fbe19c',
-      ringColor: '#f3cf7c',
-      groundLightColor: '#fff0c2',
-      restAlpha: 0.28,
-      hoverAlpha: 0.58,
-      groundLightRestAlpha: 0.26,
-      groundLightHoverAlpha: 0.52,
+      glowColor: '#f6ce72',
+      ringColor: '#f0c25e',
+      groundLightColor: '#fff4d0',
+      restAlpha: 0.3,
+      hoverAlpha: 0.6,
+      groundLightRestAlpha: 0.28,
+      groundLightHoverAlpha: 0.54,
     },
   },
   autumn: {
@@ -574,13 +587,13 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     snowShadow: '#9aa2b8',
     groundShadowTint: 'rgba(92, 66, 36, 0.22)',
     halo: {
-      glowColor: '#f9d892',
-      ringColor: '#efc472',
-      groundLightColor: '#fdebc0',
-      restAlpha: 0.3,
-      hoverAlpha: 0.6,
-      groundLightRestAlpha: 0.28,
-      groundLightHoverAlpha: 0.54,
+      glowColor: '#f6ca6e',
+      ringColor: '#efc05c',
+      groundLightColor: '#fff3ce',
+      restAlpha: 0.31,
+      hoverAlpha: 0.62,
+      groundLightRestAlpha: 0.29,
+      groundLightHoverAlpha: 0.56,
     },
   },
   winter: {
@@ -602,13 +615,13 @@ const DAY_PLANT_WATERCOLOR_STYLES: Record<Season, PlantWatercolorStyle> = {
     snowShadow: '#9197b5',
     groundShadowTint: 'rgba(90, 94, 122, 0.22)',
     halo: {
-      glowColor: '#fbe09e',
-      ringColor: '#f2cb7d',
-      groundLightColor: '#fff0c8',
-      restAlpha: 0.31,
-      hoverAlpha: 0.62,
-      groundLightRestAlpha: 0.27,
-      groundLightHoverAlpha: 0.54,
+      glowColor: '#f8d278',
+      ringColor: '#f2c564',
+      groundLightColor: '#fff6d8',
+      restAlpha: 0.32,
+      hoverAlpha: 0.64,
+      groundLightRestAlpha: 0.29,
+      groundLightHoverAlpha: 0.56,
     },
   },
 };
@@ -2333,44 +2346,6 @@ function hexToRgba(hex: string, alpha: number): string {
   const b = parseInt(hex.slice(5, 7), 16);
   if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return hex;
   return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, alpha)).toFixed(3)})`;
-}
-
-/** Softens any hex pigment toward warm watercolor paper so blooms harmonize with the backgrounds. */
-function muteWatercolorHex(hex: string, paperBlend = 0.28): string {
-  if (!hex.startsWith('#') || hex.length !== 7) return hex;
-  const r = parseInt(hex.slice(1, 3), 16);
-  const g = parseInt(hex.slice(3, 5), 16);
-  const b = parseInt(hex.slice(5, 7), 16);
-  if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return hex;
-  const t = Math.max(0, Math.min(0.65, paperBlend));
-  const mr = Math.round(r * (1 - t) + 239 * t);
-  const mg = Math.round(g * (1 - t) + 230 * t);
-  const mb = Math.round(b * (1 - t) + 216 * t);
-  return `#${mr.toString(16).padStart(2, '0')}${mg.toString(16).padStart(2, '0')}${mb.toString(16).padStart(2, '0')}`;
-}
-
-/** Paints a translucent watercolor wash with feathered shadow-blur edges that bleed gently into paper. */
-function drawSoftWatercolorWash(
-  ctx: CanvasRenderingContext2D,
-  cx: number,
-  cy: number,
-  rx: number,
-  ry: number,
-  color: string,
-  alpha: number,
-  blurPx: number,
-  seed: number,
-): void {
-  const safeRx = Math.max(1.5, rx);
-  const safeRy = Math.max(1.5, ry);
-  ctx.save();
-  ctx.fillStyle = color;
-  ctx.globalAlpha = Math.max(0.05, Math.min(0.85, alpha));
-  ctx.shadowColor = hexToRgba(color, Math.min(0.45, alpha * 0.88));
-  ctx.shadowBlur = Math.max(0, blurPx);
-  traceOrganicContour(ctx, cx, cy, safeRx, safeRy, seed, 0.2, 11);
-  ctx.fill();
-  ctx.restore();
 }
 
 /**
@@ -5642,7 +5617,9 @@ function drawGlowRing(
   ctx.restore();
 }
 
-function drawUserPlantDistinctnessHalo(
+const BREATHING_HALO_PERIOD_SEC = 3.2;
+
+function drawPlantBreathingHalo(
   plant: PlantDrawContext,
   centerX: number,
   centerY: number,
@@ -5651,41 +5628,51 @@ function drawUserPlantDistinctnessHalo(
   groundRx: number,
   groundRy: number,
 ): void {
-  const { ctx, x, y, scale, style, sway, isHovered, isSelected, reducedMotion, seed } = plant;
+  const { ctx, x, y, scale, style, timeSec, isHovered, isSelected, reducedMotion, seed } = plant;
   const { halo } = style;
   const safeHaloRx = Math.max(15 * scale, haloRx);
   const safeHaloRy = Math.max(15 * scale, haloRy);
   const safeGroundRx = Math.max(12 * scale, groundRx);
   const safeGroundRy = Math.max(4.5 * scale, groundRy);
-  const pulse = reducedMotion ? 0 : Math.sin(sway * 1.4);
+  const phase = (seed % 97) * 0.13;
+  const breath = reducedMotion
+    ? 0
+    : Math.sin((timeSec * Math.PI * 2) / BREATHING_HALO_PERIOD_SEC + phase);
   const blurScale = Math.max(0.75, Math.min(1.3, scale));
 
-  const groundAlpha = isSelected
-    ? Math.min(0.68, halo.groundLightHoverAlpha + 0.06)
+  const baseGroundAlpha = isSelected
+    ? Math.min(0.72, halo.groundLightHoverAlpha + 0.08)
     : isHovered
       ? halo.groundLightHoverAlpha
       : halo.groundLightRestAlpha;
+  const groundAlpha = Math.max(
+    0.16,
+    Math.min(0.78, baseGroundAlpha + breath * (isHovered || isSelected ? 0.055 : 0.045)),
+  );
+  const baseGlowAlpha = isSelected
+    ? halo.hoverAlpha + 0.1
+    : isHovered
+      ? halo.hoverAlpha
+      : halo.restAlpha;
   const haloGlowAlpha = Math.max(
     0.16,
-    Math.min(
-      0.76,
-      (isSelected ? halo.hoverAlpha + 0.08 : isHovered ? halo.hoverAlpha : halo.restAlpha) +
-        pulse * (isHovered || isSelected ? 0.04 : 0.025),
-    ),
+    Math.min(0.82, baseGlowAlpha + breath * (isHovered || isSelected ? 0.085 : 0.075)),
   );
-  const haloRingAlpha = Math.min(
-    0.85,
-    isSelected
-      ? halo.hoverAlpha * 1.18
-      : isHovered
-        ? halo.hoverAlpha * 1.04
-        : halo.restAlpha * 0.88,
+  const baseRingAlpha = isSelected
+    ? halo.hoverAlpha * 1.2
+    : isHovered
+      ? halo.hoverAlpha * 1.05
+      : halo.restAlpha * 0.92;
+  const haloRingAlpha = Math.max(
+    0.14,
+    Math.min(0.88, baseRingAlpha + breath * (isHovered || isSelected ? 0.085 : 0.075)),
   );
 
   // 1. Soft elliptically-scaled sunlit ground light spot fading smoothly to alpha 0 on all sides
   ctx.save();
-  const groundOuterRx = safeGroundRx * (isSelected ? 1.65 : isHovered ? 1.54 : 1.32);
-  const groundOuterRy = safeGroundRy * (isSelected ? 1.65 : isHovered ? 1.54 : 1.32);
+  const groundExpand = (isSelected ? 1.68 : isHovered ? 1.54 : 1.32) * (1 + breath * 0.05);
+  const groundOuterRx = safeGroundRx * groundExpand;
+  const groundOuterRy = safeGroundRy * groundExpand;
   ctx.save();
   ctx.translate(x, y + 1.5);
   ctx.scale(1, groundOuterRy / groundOuterRx);
@@ -5698,7 +5685,7 @@ function drawUserPlantDistinctnessHalo(
     groundOuterRx,
   );
   groundGrad.addColorStop(0, hexToRgba(halo.groundLightColor, groundAlpha));
-  groundGrad.addColorStop(0.55, hexToRgba(halo.glowColor, groundAlpha * 0.45));
+  groundGrad.addColorStop(0.55, hexToRgba(halo.glowColor, groundAlpha * 0.5));
   groundGrad.addColorStop(1, hexToRgba(halo.groundLightColor, 0));
   ctx.fillStyle = groundGrad;
   ctx.beginPath();
@@ -5707,19 +5694,19 @@ function drawUserPlantDistinctnessHalo(
   ctx.restore();
 
   if (isHovered || isSelected) {
-    ctx.strokeStyle = hexToRgba(halo.ringColor, isSelected ? 0.72 : 0.52);
-    ctx.shadowColor = hexToRgba(halo.glowColor, 0.55);
-    ctx.shadowBlur = (isSelected ? 8 : 5.5) * blurScale;
-    ctx.lineWidth = (isSelected ? 1.6 : 1.2) * blurScale;
+    ctx.strokeStyle = hexToRgba(halo.ringColor, isSelected ? 0.78 : 0.56);
+    ctx.shadowColor = hexToRgba(halo.glowColor, 0.62);
+    ctx.shadowBlur = (isSelected ? 9 : 6) * blurScale;
+    ctx.lineWidth = (isSelected ? 1.7 : 1.25) * blurScale;
     traceOrganicContour(ctx, x, y + 1.5, safeGroundRx * 1.08, safeGroundRy * 1.08, seed, 0.06, 12);
     ctx.stroke();
   }
   ctx.restore();
 
-  // 2. Warm translucent highlight halo glow framing the plant silhouette
+  // 2. Warm golden breathing aura glow framing the plant silhouette (matching far-light "+" glow)
   ctx.save();
   const maxHaloAxis = Math.max(safeHaloRx, safeHaloRy);
-  const glowR = maxHaloAxis * (isSelected ? 1.48 : isHovered ? 1.38 : 1.22) * (1 + pulse * 0.035);
+  const glowR = maxHaloAxis * (isSelected ? 1.5 : isHovered ? 1.38 : 1.22) * (1 + breath * 0.08);
   const glowGrad = ctx.createRadialGradient(
     centerX,
     centerY,
@@ -5728,22 +5715,22 @@ function drawUserPlantDistinctnessHalo(
     centerY,
     glowR,
   );
-  glowGrad.addColorStop(0, hexToRgba(halo.glowColor, haloGlowAlpha));
-  glowGrad.addColorStop(0.55, hexToRgba(halo.glowColor, haloGlowAlpha * 0.42));
+  glowGrad.addColorStop(0, hexToRgba(halo.groundLightColor, Math.min(0.86, haloGlowAlpha * 1.06)));
+  glowGrad.addColorStop(0.48, hexToRgba(halo.glowColor, haloGlowAlpha * 0.68));
   glowGrad.addColorStop(1, hexToRgba(halo.glowColor, 0));
   ctx.fillStyle = glowGrad;
   ctx.beginPath();
   ctx.arc(centerX, centerY, glowR, 0, Math.PI * 2);
   ctx.fill();
 
-  // 3. Feathered warm highlight halo ring comfortably outside the foliage silhouette
-  const ringExpand = (isSelected ? 1.18 : isHovered ? 1.13 : 1.05) * (1 + pulse * 0.02);
+  // 3. Feathered warm golden breathing ring comfortably outside the sprite silhouette
+  const ringExpand = (isSelected ? 1.2 : isHovered ? 1.13 : 1.06) * (1 + breath * 0.05);
   const ringRx = safeHaloRx * ringExpand;
   const ringRy = safeHaloRy * ringExpand;
   ctx.strokeStyle = hexToRgba(halo.ringColor, haloRingAlpha);
-  ctx.shadowColor = hexToRgba(halo.glowColor, Math.min(0.75, haloRingAlpha * 0.92));
-  ctx.shadowBlur = (isSelected ? 11 : isHovered ? 8.5 : 5.5) * blurScale;
-  ctx.lineWidth = Math.max(1.0, (isSelected ? 2.0 : isHovered ? 1.65 : 1.1) * blurScale);
+  ctx.shadowColor = hexToRgba(halo.glowColor, Math.min(0.8, haloRingAlpha * 0.95));
+  ctx.shadowBlur = (isSelected ? 12 : isHovered ? 9 : 6) * blurScale;
+  ctx.lineWidth = Math.max(1.0, (isSelected ? 2.1 : isHovered ? 1.7 : 1.15) * blurScale);
   traceOrganicContour(ctx, centerX, centerY, ringRx, ringRy, seed + 71, 0.05, 16);
   ctx.stroke();
   ctx.restore();
@@ -5756,7 +5743,7 @@ function drawAuraIfSpecial(
   radius: number,
 ): void {
   if (!plant.anniversary && plant.stage !== 4 && !plant.inPlantedSeason) return;
-  const pulse = Math.sin(plant.sway * 1.5);
+  const pulse = plant.reducedMotion ? 0 : Math.sin(plant.sway * 1.5);
   const color = plant.anniversary
     ? 'rgba(250, 214, 118, 0.56)'
     : plant.inPlantedSeason
@@ -5775,7 +5762,7 @@ function drawAuraIfSpecial(
     ctx.stroke();
 
     for (let i = 0; i < 4; i += 1) {
-      const a = (i / 4) * Math.PI * 2 + plant.sway * 0.45;
+      const a = (i / 4) * Math.PI * 2 + (plant.reducedMotion ? 0 : plant.sway * 0.45);
       const dist = radius * (0.52 + (i % 2) * 0.22);
       const sx = centerX + Math.cos(a) * dist;
       const sy = centerY + Math.sin(a) * dist * 0.72;
@@ -5821,718 +5808,70 @@ function drawWateringFeedback(
   ctx.restore();
 }
 
-function drawMilestoneTree(plant: PlantDrawContext): PlantDrawResult {
-  const { ctx, x, y, scale, stage, seed, season, style, sway, anniversary, inPlantedSeason } =
-    plant;
-  const rng = createSeededRng(seed);
-  const trunkH = [18, 34, 52, 72, 88][stage] * scale;
-  const trunkW = [2.4, 4.2, 6.4, 9, 11][stage] * scale;
-  const canopyR = [10, 18, 28, 39, 48][stage] * scale;
-  const topX = x + sway * (stage >= 2 ? 3.5 : 1.5) * scale;
-  const topY = y - trunkH;
-  const curveMidX = x + (rng() - 0.5) * 6 * scale;
-  const blurPx = style.edgeBlurPx * Math.max(0.75, Math.min(1.35, scale));
+function drawPlantSprite(plant: PlantDrawContext): PlantDrawResult {
+  const { ctx, x, y, scale, kind, stage, style, sway, reducedMotion, plantSprites } = plant;
+  const resolved = resolvePlantSprite(kind, stage);
+  const sprite = plantSprites?.[resolved.key];
+  const layout = computePlantSpriteLayout({
+    kind,
+    stage,
+    anchorX: x,
+    anchorY: y,
+    scale,
+    sprite,
+  });
 
-  drawUserPlantDistinctnessHalo(
+  drawPlantBreathingHalo(
     plant,
-    topX,
-    topY - canopyR * 0.04,
-    Math.max(22 * scale, canopyR * 1.24),
-    Math.max(19 * scale, canopyR * 1.08),
-    Math.max(16 * scale, canopyR * 0.88),
-    Math.max(6 * scale, canopyR * 0.34),
+    layout.centerX,
+    layout.centerY,
+    layout.haloRx,
+    layout.haloRy,
+    layout.shadowRx * 1.15,
+    layout.shadowRy * 1.15,
   );
-  drawGroundShadow(ctx, x, y, canopyR * 0.78, canopyR * 0.28, style.groundShadowTint);
-  drawAuraIfSpecial(plant, topX, topY - canopyR * 0.2, canopyR * 1.55);
+  drawGroundShadow(ctx, x, y, layout.shadowRx, layout.shadowRy, style.groundShadowTint);
+  drawAuraIfSpecial(
+    plant,
+    layout.centerX,
+    layout.centerY,
+    Math.max(layout.haloRx, layout.haloRy) * 1.25,
+  );
 
-  ctx.save();
-  const hasLeafyCrown = stage > 0 && !(season === 'winter' && stage < 4);
-  const shadowCol = stage === 4 ? style.evergreen : style.foliageShadow;
-  const midCol = stage === 4 ? style.foliageShadow : style.foliageMid;
-  const lightCol = stage === 4 ? style.foliageMid : style.foliageLight;
-  const crownCenterY = topY - canopyR * 0.02;
-
-  // Soft translucent watercolor wash halo tucked behind branch forks
-  if (hasLeafyCrown) {
-    drawSoftWatercolorWash(
-      ctx,
-      topX + canopyR * 0.04,
-      crownCenterY + canopyR * 0.1,
-      canopyR * 0.68,
-      canopyR * 0.5,
-      shadowCol,
-      style.washAlpha * 0.82,
-      blurPx * 1.15,
-      seed + 17,
-    );
-  }
-
-  // Soft watercolor bark wash trunk (translucent + feathered edges, delicate colored-pencil grain — no hard ink outline)
-  ctx.save();
-  ctx.lineCap = 'round';
-  ctx.globalAlpha = Math.min(0.78, style.dabAlpha + 0.18);
-  ctx.strokeStyle = style.trunkColor;
-  ctx.shadowColor = hexToRgba(style.trunkColor, 0.34);
-  ctx.shadowBlur = blurPx * 0.45;
-  ctx.lineWidth = trunkW;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.quadraticCurveTo(curveMidX, y - trunkH * 0.5, topX, topY);
-  ctx.stroke();
-
-  // Warm sunlit parchment-umber edge wash along left of trunk
-  ctx.shadowBlur = 0;
-  ctx.shadowColor = 'transparent';
-  ctx.globalAlpha = style.washAlpha * 0.9;
-  ctx.strokeStyle = style.trunkHighlight;
-  ctx.lineWidth = Math.max(0.8, trunkW * 0.36);
-  ctx.beginPath();
-  ctx.moveTo(x - trunkW * 0.2, y - 2 * scale);
-  ctx.quadraticCurveTo(curveMidX - trunkW * 0.2, y - trunkH * 0.5, topX - trunkW * 0.15, topY + 2 * scale);
-  ctx.stroke();
-
-  // Delicate colored-pencil bark grain + angled bark hatching along shaded right side of trunk
-  ctx.globalAlpha = style.pencilStrokeAlpha;
-  ctx.strokeStyle = style.pencilHatchColor;
-  ctx.lineWidth = Math.max(0.6, Math.min(1.4, trunkW * 0.14));
-  ctx.beginPath();
-  ctx.moveTo(x + trunkW * 0.26, y - 1 * scale);
-  ctx.quadraticCurveTo(curveMidX + trunkW * 0.22, y - trunkH * 0.5, topX + trunkW * 0.15, topY + 3 * scale);
-  const barkTicks = 3 + stage;
-  for (let t = 0; t < barkTicks; t += 1) {
-    const u = (t + 0.5) / (barkTicks + 0.5);
-    const inv = 1 - u;
-    const bx = inv * inv * x + 2 * inv * u * curveMidX + u * u * topX;
-    const by = inv * inv * y + 2 * inv * u * (y - trunkH * 0.5) + u * u * topY;
-    ctx.moveTo(bx + trunkW * 0.05, by + 1.2 * scale);
-    ctx.lineTo(bx + trunkW * 0.38, by - 2.2 * scale);
-  }
-  ctx.stroke();
-
-  if (stage >= 2) {
-    ctx.globalAlpha = style.dabAlpha + 0.08;
-    ctx.strokeStyle = style.trunkColor;
-    ctx.shadowColor = hexToRgba(style.trunkColor, 0.26);
-    ctx.shadowBlur = blurPx * 0.32;
-    ctx.lineWidth = trunkW * 0.42;
-    const branchCount = stage >= 3 ? 3 : 2;
-    for (let i = 0; i < branchCount; i += 1) {
-      const dir = i % 2 === 0 ? -1 : 1;
-      const startY = y - trunkH * (0.62 + i * 0.11);
-      ctx.beginPath();
-      ctx.moveTo(x + sway * 1.2 * scale, startY);
-      ctx.quadraticCurveTo(
-        x + dir * canopyR * 0.3,
-        startY - 6 * scale,
-        topX + dir * canopyR * (0.48 + rng() * 0.16),
-        startY - canopyR * 0.38,
-      );
-      ctx.stroke();
+  if (isPlantSpriteReady(sprite) && typeof ctx.drawImage === 'function') {
+    ctx.save();
+    ctx.translate(x, y);
+    if (!reducedMotion) {
+      ctx.rotate(sway * 0.016);
     }
-  }
-  ctx.restore();
-
-  // Canopy (soft translucent watercolor washes + feathered dry-brush foliage + colored-pencil hatching)
-  if (stage === 0) {
-    drawSoftWatercolorWash(ctx, topX, topY - 3 * scale, 9 * scale, 5 * scale, style.foliageLight, style.washAlpha * 0.72, blurPx * 0.75, seed + 5);
-    drawDryBrushDab(ctx, topX - 5 * scale, topY - 2 * scale, 12 * scale, 3.6 * scale, -0.45, style.foliageShadow, style.dabAlpha + 0.08, 0.22);
-    drawDryBrushDab(ctx, topX + 5 * scale, topY - 4 * scale, 12 * scale, 3.6 * scale, 0.42, style.foliageMid, style.dabAlpha + 0.1, -0.2);
-    drawColoredPencilHatching(
-      ctx,
-      topX,
-      topY - 3 * scale,
-      7.5 * scale,
-      4.5 * scale,
-      style.pencilHatchColor,
-      style.pencilStrokeAlpha * 0.9,
-      4,
-      -0.42,
-      seed + 131,
-      { lineWidth: Math.max(0.6, 0.75 * scale), biasLowerRight: false },
-    );
-  } else if (season === 'winter' && stage < 4) {
-    drawSoftWatercolorWash(
-      ctx,
-      topX,
-      topY - canopyR * 0.12,
-      canopyR * 0.72,
-      canopyR * 0.46,
-      style.snowShadow,
-      style.washAlpha * 0.42,
-      blurPx * 1.05,
-      seed + 223,
-    );
-    for (let i = 0; i < 5; i += 1) {
-      const a = -Math.PI * 0.88 + (i / 4) * Math.PI * 0.76;
-      const bx = topX + Math.cos(a) * canopyR * 0.82;
-      const by = topY + Math.sin(a) * canopyR * 0.68;
-      ctx.save();
-      ctx.globalAlpha = style.dabAlpha + 0.08;
-      ctx.strokeStyle = style.trunkColor;
-      ctx.shadowColor = hexToRgba(style.trunkColor, 0.25);
-      ctx.shadowBlur = blurPx * 0.35;
-      ctx.lineWidth = 1.9 * scale;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(topX, topY);
-      ctx.lineTo(bx, by);
-      ctx.stroke();
-      ctx.restore();
-
-      // Delicate frosted watercolor snow mist along the upper edge of bare winter branches
-      const branchLen = Math.hypot(bx - topX, by - topY);
-      const branchAng = Math.atan2(by - topY, bx - topX);
-      drawDryBrushDab(
-        ctx,
-        (topX + bx) * 0.5,
-        (topY + by) * 0.5 - 1.5 * scale,
-        branchLen * 0.78,
-        1.6 * scale,
-        branchAng,
-        style.snowWash,
-        0.58,
-        0.1,
-        true,
-      );
-      drawDryBrushDab(
-        ctx,
-        (topX + bx) * 0.5 + 0.7 * scale,
-        (topY + by) * 0.5 - 0.2 * scale,
-        branchLen * 0.64,
-        1.0 * scale,
-        branchAng,
-        style.snowShadow,
-        0.26,
-        0.08,
-        false,
-      );
-    }
-    drawColoredPencilHatching(
-      ctx,
-      topX,
-      topY - canopyR * 0.14,
-      canopyR * 0.68,
-      canopyR * 0.44,
-      style.pencilHatchColor,
-      style.pencilStrokeAlpha * 0.85,
-      6 + stage * 2,
-      -Math.PI * 0.38,
-      seed + 257,
-      { crossHatch: true, lineWidth: Math.max(0.6, 0.8 * scale), biasLowerRight: false },
-    );
+    ctx.drawImage(sprite as CanvasImageSource, -layout.dw * 0.5, -layout.dh, layout.dw, layout.dh);
+    ctx.restore();
   } else {
-    const canopyPlan = buildBrokenCanopyPlan(topX, crownCenterY, canopyR, stage, seed);
-
-    // Soft translucent watercolor wash clouds + feathered directional foliage clusters + colored-pencil hatching
-    for (let i = 0; i < canopyPlan.clusters.length; i += 1) {
-      const cl = canopyPlan.clusters[i];
-      drawFoliageBrushCluster(
-        ctx,
-        cl.x,
-        cl.y,
-        cl.rx,
-        cl.ry,
-        shadowCol,
-        midCol,
-        lightCol,
-        seed + cl.seedOffset,
-        10 + stage * 2,
-        {
-          baseAlpha: style.dabAlpha + 0.06,
-          dabScale: 1.12,
-          openCanopy: true,
-          skyHoles: canopyPlan.skyHoles,
-          granulationStrength: 0.08,
-          softEdgeBlur: blurPx,
-          pencilHatchColor: style.pencilHatchColor,
-          pencilHatchAlpha: style.pencilStrokeAlpha * 0.82,
-        },
-      );
-    }
-
-    // Wispy broken colored-pencil / dry-brush outer leaf-tip sprigs breaking the canopy silhouette
-    for (let i = 0; i < canopyPlan.outerSprigs.length; i += 1) {
-      const sp = canopyPlan.outerSprigs[i];
-      drawDryBrushDab(
-        ctx,
-        sp.x,
-        sp.y,
-        sp.len,
-        sp.hw,
-        sp.angle,
-        sp.isHighlight ? lightCol : i % 2 === 0 ? midCol : shadowCol,
-        style.dabAlpha,
-        0.22,
-        true,
-      );
-    }
-
-    if (season === 'winter' && stage === 4) {
-      // Soft translucent watercolor snow veil settled over the upper evergreen crown
-      const upperClusters = canopyPlan.clusters.filter((c) => c.y <= crownCenterY + canopyR * 0.08);
-      for (let i = 0; i < Math.min(4, upperClusters.length); i += 1) {
-        const c = upperClusters[i];
-        drawSoftWatercolorWash(
-          ctx,
-          c.x,
-          c.y - c.ry * 0.34,
-          c.rx * 0.85,
-          c.ry * 0.36,
-          style.snowWash,
-          style.washAlpha * 1.15,
-          blurPx * 0.9,
-          seed + 401 + i * 19,
-        );
-        drawSoftWatercolorWash(
-          ctx,
-          c.x + c.rx * 0.08,
-          c.y - c.ry * 0.14,
-          c.rx * 0.72,
-          c.ry * 0.22,
-          style.snowShadow,
-          style.washAlpha * 0.5,
-          blurPx * 0.7,
-          seed + 451 + i * 19,
-        );
-      }
-    }
-
-    // Seasonal or anniversary soft watercolor blossom washes tucked onto leaf clusters
-    if (anniversary || inPlantedSeason || season === 'spring') {
-      const bloomCol = anniversary
-        ? '#f0d89e'
-        : inPlantedSeason
-          ? style.blossomPalette[1] ?? '#e8d0a0'
-          : style.blossomPalette[0] ?? '#e4bfc5';
-      const dots = anniversary ? 14 : inPlantedSeason ? 9 : 7;
-      for (let i = 0; i < dots; i += 1) {
-        const bx = topX + (rng() - 0.5) * canopyR * 1.35;
-        const by = crownCenterY - canopyR * 0.06 + (rng() - 0.5) * canopyR * 0.88;
-        if (isInsideSkyHole(bx, by, canopyPlan.skyHoles)) continue;
-        const bs = (anniversary ? 4.4 : 3.2) * scale;
-        drawSoftWatercolorWash(ctx, bx, by, bs * 1.3, bs * 0.95, bloomCol, style.washAlpha * 1.15, blurPx * 0.55, seed + i * 29);
-        drawDryBrushDab(ctx, bx, by, bs * 1.9, bs * 0.75, rng() * Math.PI, bloomCol, style.dabAlpha + 0.1, 0.18);
-      }
-    }
-  }
-
-  ctx.restore();
-  return {
-    radius: Math.max(22 * scale, canopyR * 1.1),
-    centerOffsetY: trunkH * 0.82,
-  };
-}
-
-function drawPhotoShrub(plant: PlantDrawContext, bloomColor: string | undefined): PlantDrawResult {
-  const { ctx, x, y, scale, stage, seed, season, style, sway, anniversary, inPlantedSeason } =
-    plant;
-  const rng = createSeededRng(seed);
-  const rawFlowerHex =
-    bloomColor || style.blossomPalette[Math.floor(rng() * style.blossomPalette.length)];
-  const flowerHex = muteWatercolorHex(rawFlowerHex, 0.26);
-  const shrubR = [9.5, 16, 23, 30, 35][stage] * scale;
-  const centerY = y - shrubR * 0.68;
-  const blurPx = style.edgeBlurPx * Math.max(0.75, Math.min(1.3, scale));
-
-  drawUserPlantDistinctnessHalo(
-    plant,
-    x + sway * 1.2 * scale,
-    stage === 0 ? y - 11 * scale : centerY,
-    Math.max(18 * scale, shrubR * 1.16),
-    Math.max(16 * scale, shrubR * 0.98),
-    Math.max(14 * scale, shrubR * 1.08),
-    Math.max(5.5 * scale, shrubR * 0.38),
-  );
-  drawGroundShadow(ctx, x, y, shrubR * 0.98, shrubR * 0.34, style.groundShadowTint);
-  drawAuraIfSpecial(plant, x, centerY, shrubR * 1.5);
-
-  ctx.save();
-  if (stage === 0) {
+    // Subtle translucent foliage wash placeholder while the sprite image finishes preloading
     ctx.save();
-    ctx.globalAlpha = style.dabAlpha + 0.06;
-    ctx.strokeStyle = style.herbLeaf;
-    ctx.shadowColor = hexToRgba(style.herbLeaf, 0.25);
-    ctx.shadowBlur = blurPx * 0.35;
-    ctx.lineWidth = 1.65 * scale;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(x + sway * 2 * scale, y - 8 * scale, x + sway * 3 * scale, y - 15 * scale);
-    ctx.stroke();
+    ctx.fillStyle = style.foliageMid;
+    ctx.globalAlpha = style.washAlpha * 0.7;
+    ctx.shadowColor = hexToRgba(style.foliageMid, 0.25);
+    ctx.shadowBlur = style.edgeBlurPx;
+    traceOrganicContour(
+      ctx,
+      layout.centerX,
+      layout.centerY,
+      Math.max(6, layout.dw * 0.34),
+      Math.max(6, layout.dh * 0.36),
+      plant.seed,
+      0.16,
+      10,
+    );
+    ctx.fill();
     ctx.restore();
-    drawSoftWatercolorWash(ctx, x + sway * 2 * scale, y - 13 * scale, 8 * scale, 4.8 * scale, style.foliageLight, style.washAlpha * 0.72, blurPx * 0.7, seed + 11);
-    drawDryBrushDab(ctx, x - 4.5 * scale + sway * 2 * scale, y - 13 * scale, 11 * scale, 3.2 * scale, -0.5, style.foliageShadow, style.dabAlpha + 0.08, 0.22);
-    drawDryBrushDab(ctx, x + 4.5 * scale + sway * 2 * scale, y - 14 * scale, 11 * scale, 3.2 * scale, 0.45, style.foliageMid, style.dabAlpha + 0.08, -0.2);
-    drawColoredPencilHatching(
-      ctx,
-      x + sway * 2 * scale,
-      y - 12 * scale,
-      7.5 * scale,
-      5 * scale,
-      style.pencilHatchColor,
-      style.pencilStrokeAlpha * 0.9,
-      4,
-      -0.46,
-      seed + 139,
-      { lineWidth: Math.max(0.6, 0.75 * scale), biasLowerRight: false },
-    );
-    ctx.restore();
-    return { radius: 16 * scale, centerOffsetY: 11 * scale };
   }
 
-  // Soft watercolor under-wash uniting the shrub silhouette gently into the background
-  drawSoftWatercolorWash(
-    ctx,
-    x + sway * 1.3 * scale,
-    centerY + shrubR * 0.06,
-    shrubR * 0.96,
-    shrubR * 0.68,
-    style.foliageShadow,
-    style.washAlpha * 0.78,
-    blurPx * 1.15,
-    seed + 3,
-  );
-
-  const lobes = stage + 3;
-  for (let i = 0; i < lobes; i += 1) {
-    const a = -Math.PI + (i / Math.max(1, lobes - 1)) * Math.PI;
-    const lx = x + Math.cos(a) * shrubR * 0.44 + sway * 1.5 * scale;
-    const ly = y - shrubR * 0.44 + Math.sin(a) * shrubR * 0.34;
-    const lr = shrubR * (0.48 + rng() * 0.16);
-    drawFoliageBrushCluster(
-      ctx,
-      lx,
-      ly,
-      lr,
-      lr * 0.85,
-      style.evergreen,
-      i % 2 === 0 ? style.foliageShadow : style.foliageMid,
-      season === 'winter' ? style.foliageMid : style.foliageLight,
-      seed + i * 61,
-      9 + stage * 2,
-      {
-        baseAlpha: style.dabAlpha + 0.05,
-        dabScale: 1.05,
-        softEdgeBlur: blurPx * 0.95,
-        pencilHatchColor: style.pencilHatchColor,
-        pencilHatchAlpha: style.pencilStrokeAlpha * 0.82,
-      },
-    );
-  }
-
-  // Winter shrubs wear soft translucent watercolor frost veils instead of chunky snow pillows
-  if (season === 'winter') {
-    drawSoftWatercolorWash(
-      ctx,
-      x + sway * 1.4 * scale,
-      y - shrubR * 0.82,
-      shrubR * 0.84,
-      shrubR * 0.34,
-      style.snowWash,
-      style.washAlpha * 1.15,
-      blurPx,
-      seed + 503,
-    );
-    drawSoftWatercolorWash(
-      ctx,
-      x + sway * 1.5 * scale + shrubR * 0.08,
-      y - shrubR * 0.64,
-      shrubR * 0.72,
-      shrubR * 0.22,
-      style.snowShadow,
-      style.washAlpha * 0.48,
-      blurPx * 0.75,
-      seed + 547,
-    );
-  }
-
-  // Soft translucent watercolor blossom washes (peak in planted season & anniversary; frosted buds in winter)
-  let bloomCount = 0;
-  if (anniversary) {
-    bloomCount = 9 + stage * 2;
-  } else if (inPlantedSeason && stage >= 1) {
-    bloomCount = 6 + stage * 2;
-  } else if (stage >= 2) {
-    bloomCount = season === 'winter' ? 2 + stage : 3 + stage;
-  } else if (season === 'winter') {
-    bloomCount = 2;
-  }
-  const activeBloomColor = season === 'winter' && !anniversary ? '#e4ddd0' : flowerHex;
-  for (let i = 0; i < bloomCount; i += 1) {
-    const bx = x + (rng() - 0.5) * shrubR * 1.28 + sway * 1.8 * scale;
-    const by = y - shrubR * (season === 'winter' ? 0.22 + rng() * 0.45 : 0.28 + rng() * 0.72);
-    const br = (inPlantedSeason || anniversary ? 3.8 + rng() * 2.4 : 2.9 + rng() * 1.7) * scale;
-    drawSoftWatercolorWash(ctx, bx, by, br * 1.45, br * 1.15, activeBloomColor, style.washAlpha * 1.1, blurPx * 0.55, seed + i * 37);
-    for (let p = 0; p < 3; p += 1) {
-      const pa = (p / 3) * Math.PI * 2 + i * 0.8;
-      drawDryBrushDab(
-        ctx,
-        bx + Math.cos(pa) * br * 0.42,
-        by + Math.sin(pa) * br * 0.34,
-        br * 2.0,
-        br * 0.82,
-        pa,
-        activeBloomColor,
-        style.dabAlpha + 0.14,
-        0.18,
-      );
-    }
-    drawDryBrushDab(ctx, bx, by, br * 0.8, br * 0.45, 0.3, PAPER_BASE_HEX, 0.72, 0.08, false);
-  }
-
-  ctx.restore();
   return {
-    radius: Math.max(18 * scale, shrubR * 1.05),
-    centerOffsetY: shrubR * 0.62,
-  };
-}
-
-function drawVoiceReeds(plant: PlantDrawContext): PlantDrawResult {
-  const { ctx, x, y, scale, stage, seed, season, style, sway, anniversary, inPlantedSeason } =
-    plant;
-  const rng = createSeededRng(seed);
-  const stalkCount = [3, 5, 7, 9, 11][stage];
-  const maxHeight = [18, 30, 44, 56, 66][stage] * scale;
-  const blurPx = style.edgeBlurPx * Math.max(0.7, Math.min(1.25, scale));
-
-  drawUserPlantDistinctnessHalo(
-    plant,
-    x + sway * 2.4 * scale,
-    y - maxHeight * 0.52,
-    Math.max(17 * scale, maxHeight * 0.36),
-    Math.max(19 * scale, maxHeight * 0.58),
-    20 * scale,
-    7.4 * scale,
-  );
-  drawGroundShadow(ctx, x, y, 18 * scale, 6.6 * scale, style.groundShadowTint);
-  drawAuraIfSpecial(plant, x + sway * 3 * scale, y - maxHeight * 0.55, maxHeight * 0.72);
-
-  ctx.save();
-  // Soft watercolor wash anchoring the reed base into the pond bank
-  drawSoftWatercolorWash(ctx, x, y - 4 * scale, 14 * scale, 6 * scale, style.foliageShadow, style.washAlpha * 0.75, blurPx * 0.85, seed + 13);
-
-  for (let b = 0; b < 5; b += 1) {
-    const ba = -Math.PI * 0.85 + (b / 4) * Math.PI * 0.7;
-    drawDryBrushDab(
-      ctx,
-      x + (b - 2) * 4 * scale,
-      y - 5 * scale,
-      12 * scale,
-      2.2 * scale,
-      ba,
-      b % 2 === 0 ? style.foliageShadow : style.reedStalk,
-      style.dabAlpha,
-      0.22,
-    );
-  }
-
-  for (let i = 0; i < stalkCount; i += 1) {
-    const spread = (i / Math.max(1, stalkCount - 1) - 0.5) * 21 * scale;
-    const h = maxHeight * (0.68 + rng() * 0.36);
-    const bend = spread * 0.9 + sway * (4.5 + rng() * 3) * scale;
-    const tipX = x + bend;
-    const tipY = y - h;
-
-    ctx.save();
-    ctx.globalAlpha = style.dabAlpha + 0.04;
-    ctx.strokeStyle = i % 2 === 0 ? style.reedStalk : style.foliageShadow;
-    ctx.shadowColor = hexToRgba(i % 2 === 0 ? style.reedStalk : style.foliageShadow, 0.24);
-    ctx.shadowBlur = blurPx * 0.35;
-    ctx.lineWidth = (1.3 + (stage >= 3 ? 0.4 : 0)) * scale;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x + spread * 0.35, y);
-    ctx.quadraticCurveTo(x + spread * 0.5 + sway * 1.6 * scale, y - h * 0.55, tipX, tipY);
-    ctx.stroke();
-    ctx.restore();
-
-    if (stage >= 1 && i % 2 === 0) {
-      const plumeCol =
-        anniversary || inPlantedSeason
-          ? '#ecd69b'
-          : season === 'winter'
-            ? '#eae3d6'
-            : '#e2d5bd';
-      // Airy translucent watercolor reed plume
-      const pAng = -Math.PI * 0.5 + sway * 0.14;
-      drawSoftWatercolorWash(ctx, tipX, tipY, 5.5 * scale, 8 * scale, plumeCol, style.washAlpha * 0.85, blurPx * 0.65, seed + i * 23);
-      drawDryBrushDab(ctx, tipX, tipY, 13 * scale, 2.6 * scale, pAng, plumeCol, style.dabAlpha + 0.1, 0.15);
-      drawDryBrushDab(ctx, tipX - 1.4 * scale, tipY + 1.2 * scale, 9 * scale, 1.9 * scale, pAng - 0.18, '#f6efe0', style.dabAlpha * 0.92, 0.15);
-      drawDryBrushDab(ctx, tipX + 1.4 * scale, tipY + 1.2 * scale, 9 * scale, 1.9 * scale, pAng + 0.18, plumeCol, style.dabAlpha, -0.15);
-    }
-  }
-
-  // Delicate colored-pencil grass/reed blade hatching across the reed clump
-  drawColoredPencilHatching(
-    ctx,
-    x + sway * 2 * scale,
-    y - maxHeight * 0.42,
-    12 * scale,
-    maxHeight * 0.42,
-    style.pencilHatchColor,
-    style.pencilStrokeAlpha * 0.9,
-    5 + stage * 2,
-    -Math.PI * 0.48 + sway * 0.08,
-    seed + 313,
-    { lineWidth: Math.max(0.6, 0.78 * scale), biasLowerRight: false },
-  );
-
-  if (stage >= 2) {
-    const chimeX = x + sway * 5.2 * scale;
-    const chimeY = y - maxHeight * 0.74;
-    ctx.save();
-    ctx.globalAlpha = style.pencilStrokeAlpha + 0.08;
-    ctx.strokeStyle = style.pencilHatchColor;
-    ctx.lineWidth = 0.85 * scale;
-    ctx.beginPath();
-    ctx.moveTo(chimeX, chimeY - 6 * scale);
-    ctx.lineTo(chimeX, chimeY + 5 * scale);
-    ctx.stroke();
-    ctx.restore();
-    drawSoftWatercolorWash(
-      ctx,
-      chimeX,
-      chimeY + 6 * scale,
-      2.8 * scale,
-      2.8 * scale,
-      '#e3c88b',
-      0.7,
-      blurPx * 0.55,
-      seed + 349,
-    );
-  }
-
-  ctx.restore();
-  return {
-    radius: Math.max(18 * scale, maxHeight * 0.52),
-    centerOffsetY: maxHeight * 0.5,
-  };
-}
-
-function drawNoteHerb(plant: PlantDrawContext): PlantDrawResult {
-  const { ctx, x, y, scale, stage, seed, season, style, sway } = plant;
-  const rng = createSeededRng(seed);
-  const height = [15, 24, 32, 40, 46][stage] * scale;
-  const stemCount = [2, 3, 5, 6, 8][stage];
-  const blurPx = style.edgeBlurPx * Math.max(0.7, Math.min(1.2, scale));
-
-  drawUserPlantDistinctnessHalo(
-    plant,
-    x + sway * 0.9 * scale,
-    y - height * 0.48,
-    Math.max(19 * scale, height * 0.68),
-    Math.max(17 * scale, height * 0.58),
-    20 * scale,
-    7.4 * scale,
-  );
-  drawGroundShadow(ctx, x, y, 19 * scale, 6.8 * scale, style.groundShadowTint);
-  drawAuraIfSpecial(plant, x, y - height * 0.5, height * 0.9);
-
-  ctx.save();
-  // Soft watercolor herb foliage cushion wash behind the stems
-  drawSoftWatercolorWash(
-    ctx,
-    x + sway * 1.1 * scale,
-    y - height * 0.44,
-    13 * scale + stage * 1.8 * scale,
-    height * 0.46,
-    style.herbLeaf,
-    style.washAlpha * 0.74,
-    blurPx * 0.95,
-    seed + 31,
-  );
-
-  for (let i = 0; i < stemCount; i += 1) {
-    const spread = (i / Math.max(1, stemCount - 1) - 0.5) * 18 * scale;
-    const h = height * (0.72 + rng() * 0.32);
-    const tipX = x + spread + sway * 2 * scale;
-    const tipY = y - h;
-
-    ctx.save();
-    ctx.globalAlpha = style.dabAlpha + 0.04;
-    ctx.strokeStyle = style.herbLeaf;
-    ctx.shadowColor = hexToRgba(style.herbLeaf, 0.24);
-    ctx.shadowBlur = blurPx * 0.32;
-    ctx.lineWidth = 1.4 * scale;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(x + spread * 0.25, y);
-    ctx.quadraticCurveTo(x + spread * 0.6, y - h * 0.5, tipX, tipY);
-    ctx.stroke();
-    ctx.restore();
-
-    const pairs = Math.max(1, stage + 1);
-    const leafCol = i % 2 === 0 ? style.herbLeaf : style.foliageMid;
-    for (let p = 1; p <= pairs; p += 1) {
-      const t = p / (pairs + 0.5);
-      const lx = x + spread * (0.25 + 0.75 * t) + sway * 1.6 * t * scale;
-      const ly = y - h * t;
-      drawDryBrushDab(ctx, lx - 3.8 * scale, ly, 9.2 * scale, 2.3 * scale, -0.52, leafCol, style.dabAlpha + 0.04, 0.22);
-      drawDryBrushDab(ctx, lx + 3.8 * scale, ly, 9.2 * scale, 2.3 * scale, 0.52, style.foliageLight, style.dabAlpha + 0.02, -0.22);
-    }
-  }
-
-  // Delicate colored-pencil leaf-vein and foliage hatching across the herb clump
-  drawColoredPencilHatching(
-    ctx,
-    x + sway * 1.2 * scale,
-    y - height * 0.48,
-    11 * scale + stage * 1.6 * scale,
-    height * 0.44,
-    style.pencilHatchColor,
-    style.pencilStrokeAlpha * 0.9,
-    5 + stage * 2,
-    -0.44,
-    seed + 419,
-    { crossHatch: stage >= 2, lineWidth: Math.max(0.6, 0.78 * scale), biasLowerRight: true },
-  );
-
-  // Soft watercolor wooden botanical stake tucked beside the herb (feathered washes + colored-pencil lines)
-  const stakeScale = scale * 0.76;
-  const stakeX = x + 13 * stakeScale;
-  const stakeY = y - 14 * stakeScale;
-  ctx.save();
-  ctx.translate(stakeX, stakeY);
-  ctx.rotate(0.12);
-  ctx.globalAlpha = 0.66;
-  ctx.fillStyle = style.trunkHighlight;
-  ctx.shadowColor = hexToRgba(style.trunkColor, 0.22);
-  ctx.shadowBlur = blurPx * 0.35;
-  ctx.fillRect(-1.3 * stakeScale, 0, 2.6 * stakeScale, 15.5 * stakeScale);
-  drawSoftWatercolorWash(
-    ctx,
-    0,
-    -2 * stakeScale,
-    10.2 * stakeScale,
-    5.4 * stakeScale,
-    '#efe6d5',
-    0.72,
-    blurPx * 0.5,
-    seed + 83,
-  );
-
-  if (season === 'winter') {
-    drawSoftWatercolorWash(ctx, 0, -6.8 * stakeScale, 9.4 * stakeScale, 2.4 * stakeScale, style.snowWash, 0.72, blurPx * 0.45, seed + 88);
-  }
-
-  ctx.shadowBlur = 0;
-  ctx.shadowColor = 'transparent';
-  ctx.globalAlpha = style.pencilStrokeAlpha;
-  ctx.strokeStyle = style.pencilHatchColor;
-  ctx.lineWidth = Math.max(0.6, 0.75 * stakeScale);
-  ctx.lineCap = 'round';
-  ctx.beginPath();
-  ctx.moveTo(-6 * stakeScale, -3 * stakeScale);
-  ctx.lineTo(6 * stakeScale, -3 * stakeScale);
-  ctx.moveTo(-6 * stakeScale, 0);
-  ctx.lineTo(3 * stakeScale, 0);
-  ctx.stroke();
-  ctx.restore();
-
-  ctx.restore();
-  return {
-    radius: Math.max(18 * scale, height * 0.68),
-    centerOffsetY: height * 0.52,
+    radius: layout.radius,
+    hitRx: layout.hitRx,
+    hitRy: layout.hitRy,
+    centerOffsetY: y - layout.centerY,
   };
 }
 
@@ -7707,6 +7046,7 @@ export function renderGardenScene(
     reducedMotion = false,
     backgroundImages,
     seasonTransition,
+    plantSprites,
   } = options;
 
   const isEastGarden = section === 'east';
@@ -7870,10 +7210,10 @@ export function renderGardenScene(
       x: px,
       y: py,
       scale: plantScale,
+      kind: memory.kind,
       stage,
       seed: memory.plantSeed,
-      season,
-      palette,
+      timeSec,
       style: plantStyle,
       sway,
       anniversary,
@@ -7881,18 +7221,10 @@ export function renderGardenScene(
       isHovered,
       isSelected,
       reducedMotion,
+      plantSprites,
     };
 
-    let drawResult: PlantDrawResult;
-    if (memory.kind === 'milestone') {
-      drawResult = drawMilestoneTree(drawContext);
-    } else if (memory.kind === 'photo') {
-      drawResult = drawPhotoShrub(drawContext, memory.bloomColor);
-    } else if (memory.kind === 'voice') {
-      drawResult = drawVoiceReeds(drawContext);
-    } else {
-      drawResult = drawNoteHerb(drawContext);
-    }
+    const drawResult = drawPlantSprite(drawContext);
 
     const waterStart = recentWateredIds?.get(memory.id);
     if (waterStart !== undefined) {
@@ -7907,6 +7239,8 @@ export function renderGardenScene(
       x: px,
       y: Math.max(0, Math.min(h, py - drawResult.centerOffsetY)),
       radius: Math.max(24, drawResult.radius),
+      rx: drawResult.hitRx,
+      ry: drawResult.hitRy,
     });
   }
 
@@ -7971,9 +7305,11 @@ export function hitTestPlant(
   // Iterate reverse (front-to-back) so foreground plants win overlap
   for (let i = hitBoxes.length - 1; i >= 0; i -= 1) {
     const box = hitBoxes[i];
+    const rx = box.rx ?? box.radius;
+    const ry = box.ry ?? box.radius;
     const dx = x - box.x;
     const dy = y - box.y;
-    if (dx * dx + dy * dy <= box.radius * box.radius) {
+    if ((dx * dx) / (rx * rx) + (dy * dy) / (ry * ry) <= 1) {
       return box.memoryId;
     }
   }

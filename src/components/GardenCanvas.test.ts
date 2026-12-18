@@ -2,7 +2,13 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { EAST_GARDEN_ANCHORS, GARDEN_ANCHORS, findAnchor } from '../lib/garden';
-import { getEastGardenBeaconPosition, getSceneMetrics, type PlantHitBox } from '../lib/plantRenderer';
+import {
+  getEastGardenBeaconPosition,
+  getSceneMetrics,
+  renderGardenScene,
+  type PlantHitBox,
+} from '../lib/plantRenderer';
+import { PLANT_SPRITE_URLS, type PlantSpriteImages, type PlantSpriteKey } from '../lib/plantSprites';
 import { createDemoSeedMemories } from '../lib/seed';
 import { LocalCaptionService, LocalMediaStore } from '../lib/storage';
 import {
@@ -317,5 +323,100 @@ describe('GardenCanvas far light "+" east garden button', () => {
       }),
     );
     expect(westUnlockedHtml).toContain('aria-label="Enter East Garden"');
+  });
+});
+
+describe('sprite-rendered plant click reachability across GardenCanvas seam', () => {
+  it('resolves clicks on every sprite-rendered seed memory to its memory detail target', () => {
+    const referenceDate = new Date('2026-12-15T12:00:00Z');
+    const seeds = createDemoSeedMemories(referenceDate);
+    const occupied = new Set(seeds.map((m) => m.anchorId));
+    const spriteDims: Record<PlantSpriteKey, [number, number]> = {
+      sprout: [378, 384],
+      'shrub-young': [512, 464],
+      'shrub-mature': [480, 512],
+      'shrub-flourishing': [433, 512],
+      'grass-young': [311, 512],
+      'grass-mature': [242, 512],
+      'grass-flourishing': [226, 512],
+      'tree-young': [293, 512],
+      'tree-mature': [263, 512],
+      'tree-flourishing': [354, 512],
+      'herb-young': [429, 512],
+      'herb-mature': [390, 512],
+      'herb-flourishing': [344, 512],
+    };
+    const plantSprites: PlantSpriteImages = {};
+    for (const key of Object.keys(PLANT_SPRITE_URLS) as PlantSpriteKey[]) {
+      const [w, h] = spriteDims[key];
+      plantSprites[key] = { width: w, height: h, naturalWidth: w, naturalHeight: h, complete: true };
+    }
+    const noopGrad = { addColorStop: () => undefined };
+    const ctx = {
+      fillStyle: '',
+      strokeStyle: '',
+      lineWidth: 1,
+      lineCap: 'butt',
+      globalAlpha: 1,
+      shadowBlur: 0,
+      shadowColor: 'transparent',
+      save: () => undefined,
+      restore: () => undefined,
+      translate: () => undefined,
+      rotate: () => undefined,
+      scale: () => undefined,
+      beginPath: () => undefined,
+      closePath: () => undefined,
+      clip: () => undefined,
+      fill: () => undefined,
+      stroke: () => undefined,
+      setLineDash: () => undefined,
+      moveTo: () => undefined,
+      lineTo: () => undefined,
+      quadraticCurveTo: () => undefined,
+      bezierCurveTo: () => undefined,
+      fillRect: () => undefined,
+      strokeRect: () => undefined,
+      roundRect: () => undefined,
+      arc: () => undefined,
+      ellipse: () => undefined,
+      drawImage: () => undefined,
+      createLinearGradient: () => noopGrad,
+      createRadialGradient: () => noopGrad,
+    } as unknown as CanvasRenderingContext2D;
+
+    const hitBoxes = renderGardenScene(ctx, {
+      width: 1080,
+      height: 640,
+      season: 'spring',
+      dusk: false,
+      timeSec: 1.0,
+      referenceDate,
+      memories: seeds,
+      selectedMemoryId: null,
+      hoveredMemoryId: null,
+      hoveredAnchorId: null,
+      recentPlantedIds: new Map(),
+      recentWateredIds: new Map(),
+      nowMs: 1000,
+      backgroundImages: { spring: { width: 1600, height: 900, naturalWidth: 1600, naturalHeight: 900, complete: true } },
+      plantSprites,
+    });
+
+    expect(hitBoxes).toHaveLength(seeds.length);
+    for (const box of hitBoxes) {
+      const target = resolveGardenCanvasClick({
+        x: box.x,
+        y: box.y,
+        width: 1080,
+        height: 640,
+        hitBoxes,
+        occupiedAnchorIds: occupied,
+      });
+      expect(target, `clicking sprite center of ${box.memoryId} should select it`).toEqual({
+        kind: 'memory',
+        memoryId: box.memoryId,
+      });
+    }
   });
 });

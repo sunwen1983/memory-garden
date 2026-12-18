@@ -11,6 +11,10 @@ import {
   type PlantHitBox,
 } from '../lib/plantRenderer';
 import {
+  preloadPlantSprites,
+  type PlantSpriteImages,
+} from '../lib/plantSprites';
+import {
   preloadSeasonBackgrounds,
   type SeasonBackgroundImages,
   type SeasonTransitionState,
@@ -115,6 +119,7 @@ export function GardenCanvas({
   const hitBoxesRef = useRef<PlantHitBox[]>([]);
   const sizeRef = useRef({ width: 1080, height: 620 });
   const backgroundImagesRef = useRef<SeasonBackgroundImages>({});
+  const plantSpritesRef = useRef<PlantSpriteImages>({});
   const prevSeasonRef = useRef<Season>(season);
   const seasonTransitionRef = useRef<SeasonTransitionState>({
     fromSeason: season,
@@ -169,10 +174,13 @@ export function GardenCanvas({
   }, []);
 
   useEffect(() => {
-    const preloaded = preloadSeasonBackgrounds();
-    backgroundImagesRef.current = preloaded.images;
+    const preloadedBackgrounds = preloadSeasonBackgrounds();
+    const preloadedSprites = preloadPlantSprites();
+    backgroundImagesRef.current = preloadedBackgrounds.images;
+    plantSpritesRef.current = preloadedSprites.images;
     return () => {
-      preloaded.dispose();
+      preloadedBackgrounds.dispose();
+      preloadedSprites.dispose();
     };
   }, []);
 
@@ -270,6 +278,7 @@ export function GardenCanvas({
           reducedMotion: s.reducedMotion,
           backgroundImages: backgroundImagesRef.current,
           seasonTransition: seasonTransitionRef.current,
+          plantSprites: plantSpritesRef.current,
         });
         ctx.restore();
       }
